@@ -121,7 +121,7 @@ render_dashboard_page([
             <div class="empty-state large mt-4">
                 <i class="bi bi-easel2"></i>
                 <span>You haven't joined any classes yet. Join a class first, then your insights will appear here.</span>
-                <a class="btn btn-edupredict mt-3" href="classes.php"><i class="bi bi-door-open"></i> Join a class</a>
+                <a class="btn btn-classaide mt-3" href="classes.php"><i class="bi bi-door-open"></i> Join a class</a>
             </div>
             <?php
             return;

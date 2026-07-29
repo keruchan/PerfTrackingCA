@@ -1,6 +1,6 @@
 <?php
 /**
- * End the current EDUPREDICT session securely.
+ * End the current ClassAide session securely.
  */
 
 require_once __DIR__ . '/../../config/config.php';

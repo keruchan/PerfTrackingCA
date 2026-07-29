@@ -1,15 +1,15 @@
 :root {
-    --blue-950: #0f172a;
-    --blue-900: #172554;
-    --blue-800: #1e3a8a;
-    --indigo-600: #4f46e5;
-    --emerald-500: #10b981;
-    --slate-600: #475569;
-    --slate-100: #f1f5f9;
-    --line: #dbe3ef;
-    --paper: #ffffff;
+    --blue-950: #2a2522;
+    --blue-900: #b85f40;
+    --blue-800: #9f442f;
+    --indigo-600: #c86645;
+    --emerald-500: #d17a57;
+    --slate-600: #6f6258;
+    --slate-100: #f3e8dc;
+    --line: #d8c8b8;
+    --paper: #fffbf5;
     --radius: 8px;
-    --shadow: 0 20px 60px rgba(15, 23, 42, 0.16);
+    --shadow: 0 20px 60px rgba(42, 37, 34, 0.16);
 }
 
 * {
@@ -21,7 +21,7 @@ body {
     min-height: 100vh;
     font-family: "Inter", system-ui, sans-serif;
     color: var(--blue-950);
-    background: linear-gradient(135deg, #eef2ff, #ecfeff 48%, #f8fafc);
+    background: linear-gradient(135deg, #c86645, #b85f40 42%, #f8f0e7 42%);
 }
 
 h1,
@@ -84,9 +84,9 @@ button:focus-visible,
     justify-content: space-between;
     min-height: 620px;
     padding: 2.2rem;
-    color: #fff;
+    color: #fffbf5;
     background:
-        linear-gradient(160deg, rgba(15, 23, 42, 0.96), rgba(30, 58, 138, 0.94)),
+        linear-gradient(160deg, rgba(127, 53, 40, 0.97), rgba(184, 95, 64, 0.94)),
         url("../assets/img/hero-learning-analytics.png");
     background-size: cover;
     background-position: center;
@@ -96,7 +96,7 @@ button:focus-visible,
     display: inline-flex;
     align-items: center;
     gap: 0.6rem;
-    color: #fff;
+    color: #fffbf5;
     font-weight: 800;
 }
 
@@ -111,7 +111,7 @@ button:focus-visible,
     align-items: center;
     justify-content: center;
     border-radius: var(--radius);
-    color: #fff;
+    color: #fffbf5;
     background: linear-gradient(135deg, var(--indigo-600), var(--emerald-500));
 }
 
@@ -124,12 +124,12 @@ button:focus-visible,
 }
 
 .auth-side p {
-    color: rgba(255, 255, 255, 0.78);
+    color: rgba(255, 251, 245, 0.78);
 }
 
 .auth-footnote {
-    color: rgba(255, 255, 255, 0.74);
-    border-top: 1px solid rgba(255, 255, 255, 0.18);
+    color: rgba(255, 251, 245, 0.74);
+    border-top: 1px solid rgba(255, 251, 245, 0.18);
     padding-top: 1rem;
 }
 
@@ -168,14 +168,14 @@ button:focus-visible,
 
 .form-control:focus {
     border-color: var(--indigo-600);
-    box-shadow: 0 0 0 0.2rem rgba(79, 70, 229, 0.14);
+    box-shadow: 0 0 0 0.2rem rgba(200, 102, 69, 0.14);
 }
 
-.btn-edupredict {
-    --bs-btn-color: #fff;
+.btn-classaide {
+    --bs-btn-color: #fffbf5;
     --bs-btn-bg: var(--blue-900);
     --bs-btn-border-color: var(--blue-900);
-    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-color: #fffbf5;
     --bs-btn-hover-bg: var(--indigo-600);
     --bs-btn-hover-border-color: var(--indigo-600);
     display: inline-flex;
@@ -193,8 +193,21 @@ button:focus-visible,
 }
 
 .register-intro {
-    background: #f8fafc;
+    background: linear-gradient(160deg, #b85f40, #c86645);
     border-right: 1px solid var(--line);
+}
+
+.register-intro,
+.register-intro p {
+    color: #fffbf5;
+}
+
+.register-intro .auth-brand.dark {
+    color: #fffbf5;
+}
+
+.register-intro .section-label {
+    color: #ffe0d2;
 }
 
 .alert {

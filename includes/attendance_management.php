@@ -263,14 +263,18 @@ function regenerate_class_meetings(PDO $pdo, int $classId): void
     $schedule = get_class_teaching_schedule($pdo, $classId);
     $start = new DateTimeImmutable((string) $schedule['course_start_date']);
 
+    // A meeting graded only via a custom Class Requirement component (e.g. "Behavior")
+    // must survive regeneration too, not just ones with attendance taken.
     $deleteStmt = $pdo->prepare(
         'DELETE cm
          FROM class_meetings cm
          LEFT JOIN attendance_records ar ON ar.meeting_id = cm.id
+         LEFT JOIN class_requirement_scores crs ON crs.meeting_id = cm.id
          WHERE cm.class_id = :class_id
            AND cm.source = "generated"
            AND cm.is_customized = 0
-           AND ar.id IS NULL'
+           AND ar.id IS NULL
+           AND crs.id IS NULL'
     );
     $deleteStmt->execute([':class_id' => $classId]);
 

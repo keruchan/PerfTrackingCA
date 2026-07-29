@@ -166,7 +166,7 @@ render_dashboard_page([
 
         <div class="section-heading mt-4">
             <h2><?php echo e($fRole !== '' ? ($roleOptions[$fRole] . 's') : 'All Users'); ?> <span class="text-secondary">(<?php echo (int) count($userList); ?>)</span></h2>
-            <button class="btn btn-edupredict" type="button" data-bs-toggle="modal" data-bs-target="#createUserModal"><i class="bi bi-person-plus"></i> Create account</button>
+            <button class="btn btn-classaide" type="button" data-bs-toggle="modal" data-bs-target="#createUserModal"><i class="bi bi-person-plus"></i> Create account</button>
         </div>
 
         <form method="get" action="<?php echo e(url_for('pages/administrator/users.php')); ?>" class="insights-filter-bar">
@@ -195,7 +195,7 @@ render_dashboard_page([
                 </div>
             </div>
             <div class="insights-filter-actions">
-                <button class="btn btn-edupredict" type="submit"><i class="bi bi-search"></i> Search</button>
+                <button class="btn btn-classaide" type="submit"><i class="bi bi-search"></i> Search</button>
                 <a class="btn btn-copy" href="<?php echo e(url_for('pages/administrator/users.php')); ?>"><i class="bi bi-x-circle"></i> Reset</a>
             </div>
         </form>
@@ -278,7 +278,7 @@ render_dashboard_page([
                                 </div>
                             </div>
                         </div>
-                        <div class="modal-footer"><button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-edupredict"><i class="bi bi-person-plus"></i> Create account</button></div>
+                        <div class="modal-footer"><button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-classaide"><i class="bi bi-person-plus"></i> Create account</button></div>
                     </form>
                 </div>
             </div>
@@ -313,7 +313,7 @@ render_dashboard_page([
                                     </div>
                                 </div>
                             </div>
-                            <div class="modal-footer"><button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-edupredict"><i class="bi bi-check2-circle"></i> Save changes</button></div>
+                            <div class="modal-footer"><button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-classaide"><i class="bi bi-check2-circle"></i> Save changes</button></div>
                         </form>
                     </div>
                 </div>

@@ -58,9 +58,20 @@ function assessment_default_max(string $type): int
     return (int) (assessment_types()[$type]['default_max'] ?? 100);
 }
 
-function assessment_supports_group_mode(string $type): bool
+/**
+ * Group mode is available for Activities and the whole "Major Exams" family
+ * (built-in Midterm/Finals plus any instructor-added custom major exam category,
+ * since customs are peers of Midterm/Finals sharing the same grading engine).
+ */
+function assessment_supports_group_mode(string $type, ?PDO $pdo = null, int $classId = 0): bool
 {
-    return in_array($type, ['activity', 'midterm', 'finals'], true);
+    if (in_array($type, ['activity', 'midterm', 'finals'], true)) {
+        return true;
+    }
+    if ($pdo === null || $classId <= 0) {
+        return false;
+    }
+    return get_major_exam_category_by_slug($pdo, $classId, $type) !== null;
 }
 
 function assessment_item_is_group(array $item): bool
@@ -136,12 +147,20 @@ function ensure_assessment_schema(PDO $pdo): void
     $pdo->exec('ALTER TABLE class_assessment_settings ADD COLUMN IF NOT EXISTS total_midterms SMALLINT UNSIGNED DEFAULT NULL AFTER total_quizzes');
     $pdo->exec('ALTER TABLE class_assessment_settings ADD COLUMN IF NOT EXISTS total_finals SMALLINT UNSIGNED DEFAULT NULL AFTER total_midterms');
     $typeColumn = $pdo->query("SHOW COLUMNS FROM class_assessment_items LIKE 'type'")->fetch();
-    if (!$typeColumn || strpos((string) ($typeColumn['Type'] ?? ''), "'midterm'") === false) {
+    $typeSqlType = strtolower((string) ($typeColumn['Type'] ?? ''));
+    if ($typeColumn && strpos($typeSqlType, 'enum') !== false && strpos($typeSqlType, "'midterm'") === false) {
         $pdo->exec('ALTER TABLE class_assessment_items MODIFY COLUMN type ENUM("activity","quiz","midterm","finals") NOT NULL');
+        $typeSqlType = 'enum';
+    }
+    // Instructor-defined custom major exam categories (e.g. "Prelim") need arbitrary
+    // type strings, incompatible with a fixed ENUM — widen to VARCHAR once, idempotent.
+    if ($typeColumn && strpos($typeSqlType, 'enum') !== false) {
+        $pdo->exec('ALTER TABLE class_assessment_items MODIFY COLUMN type VARCHAR(40) NOT NULL');
     }
     $pdo->exec('ALTER TABLE class_assessment_items ADD COLUMN IF NOT EXISTS scheduled_date DATE DEFAULT NULL AFTER max_score');
     $pdo->exec('ALTER TABLE class_assessment_items ADD COLUMN IF NOT EXISTS activity_mode ENUM("individual","group") NOT NULL DEFAULT "individual" AFTER scheduled_date');
     $pdo->exec('ALTER TABLE class_assessment_items ADD COLUMN IF NOT EXISTS grouping_id INT UNSIGNED DEFAULT NULL AFTER activity_mode');
+    $pdo->exec('ALTER TABLE class_assessment_items ADD COLUMN IF NOT EXISTS category_id INT UNSIGNED DEFAULT NULL AFTER grouping_id');
 
     $pdo->exec(
         'CREATE TABLE IF NOT EXISTS class_assessment_scores (
@@ -158,8 +177,186 @@ function ensure_assessment_schema(PDO $pdo): void
             CONSTRAINT fk_class_assessment_scores_student_id FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
+
+    // Catalog of instructor-added custom Major Exam categories (e.g. "Prelim") — a
+    // peer of the built-in Midterm/Finals, sharing the same items/scores engine.
+    // `slug` is the literal value stored in class_assessment_items.type.
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS class_major_exam_categories (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            class_id INT UNSIGNED NOT NULL,
+            slug VARCHAR(40) NOT NULL,
+            label VARCHAR(150) NOT NULL,
+            weight DECIMAL(5,2) NOT NULL DEFAULT 0,
+            position SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_class_major_exam_categories (class_id, slug),
+            CONSTRAINT fk_class_major_exam_categories_class_id FOREIGN KEY (class_id) REFERENCES classes (id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    // Now that class_major_exam_categories exists, class_assessment_items.category_id
+    // can reference it — deleting a custom category cascades its items (and, via the
+    // item FK above, its scores) automatically, matching the existing delete-item UX.
+    $catFk = $pdo->query(
+        "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'class_assessment_items'
+           AND CONSTRAINT_NAME = 'fk_class_assessment_items_category_id'"
+    )->fetchColumn();
+    if ((int) $catFk === 0) {
+        $pdo->exec(
+            'ALTER TABLE class_assessment_items
+             ADD CONSTRAINT fk_class_assessment_items_category_id
+             FOREIGN KEY (category_id) REFERENCES class_major_exam_categories (id) ON DELETE CASCADE'
+        );
+    }
+
+    // Generalized "total item count" store for custom types only — built-in
+    // activity/quiz/midterm/finals keep using the fixed columns above.
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS class_assessment_type_totals (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            class_id INT UNSIGNED NOT NULL,
+            type VARCHAR(40) NOT NULL,
+            total_items SMALLINT UNSIGNED DEFAULT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_class_assessment_type_totals (class_id, type),
+            CONSTRAINT fk_class_assessment_type_totals_class_id FOREIGN KEY (class_id) REFERENCES classes (id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
 }
 
+/* ------------------------------------------------------------------ *
+ * Custom Major Exam categories (instructor-added peers of Midterm/Finals)
+ * ------------------------------------------------------------------ */
+
+/** Lowercase, safe slug derived from a label, unique within the class; also stored as class_assessment_items.type. */
+function major_exam_category_slug(PDO $pdo, int $classId, string $label): string
+{
+    $base = strtolower(trim($label));
+    $base = preg_replace('/[^a-z0-9]+/', '_', $base);
+    $base = trim((string) $base, '_');
+    if ($base === '' || isset(assessment_types()[$base])) {
+        $base = 'exam_' . ($base !== '' ? $base : 'category');
+    }
+    $base = mb_substr($base, 0, 34); // leave room for a numeric suffix within VARCHAR(40)
+
+    $slug = $base;
+    $suffix = 2;
+    $chk = $pdo->prepare('SELECT COUNT(*) FROM class_major_exam_categories WHERE class_id = :c AND slug = :s');
+    while (true) {
+        $chk->execute([':c' => $classId, ':s' => $slug]);
+        if ((int) $chk->fetchColumn() === 0) {
+            return $slug;
+        }
+        $slug = $base . '_' . $suffix;
+        $suffix++;
+    }
+}
+
+/** All custom major exam categories for a class, ordered for display. */
+function get_class_major_exam_categories(PDO $pdo, int $classId): array
+{
+    $stmt = $pdo->prepare('SELECT * FROM class_major_exam_categories WHERE class_id = :c ORDER BY position ASC, id ASC');
+    $stmt->execute([':c' => $classId]);
+    return $stmt->fetchAll();
+}
+
+/** One custom major exam category, ownership-checked against the class. */
+function get_major_exam_category(PDO $pdo, int $classId, int $categoryId): ?array
+{
+    $stmt = $pdo->prepare('SELECT * FROM class_major_exam_categories WHERE id = :id AND class_id = :c LIMIT 1');
+    $stmt->execute([':id' => $categoryId, ':c' => $classId]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
+/** Looks up a custom major exam category by its slug (= class_assessment_items.type value). */
+function get_major_exam_category_by_slug(PDO $pdo, int $classId, string $slug): ?array
+{
+    $stmt = $pdo->prepare('SELECT * FROM class_major_exam_categories WHERE class_id = :c AND slug = :s LIMIT 1');
+    $stmt->execute([':c' => $classId, ':s' => $slug]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
+/** Creates a new custom major exam category at the end of the list. Returns the new id. */
+function create_major_exam_category(PDO $pdo, int $classId, string $label, float $weight): int
+{
+    $slug = major_exam_category_slug($pdo, $classId, $label);
+    $posStmt = $pdo->prepare('SELECT COALESCE(MAX(position), 0) FROM class_major_exam_categories WHERE class_id = :c');
+    $posStmt->execute([':c' => $classId]);
+    $position = (int) $posStmt->fetchColumn() + 1;
+
+    $ins = $pdo->prepare(
+        'INSERT INTO class_major_exam_categories (class_id, slug, label, weight, position)
+         VALUES (:c, :slug, :label, :weight, :pos)'
+    );
+    $ins->execute([
+        ':c' => $classId,
+        ':slug' => $slug,
+        ':label' => mb_substr(trim($label), 0, 150),
+        ':weight' => $weight,
+        ':pos' => $position,
+    ]);
+
+    return (int) $pdo->lastInsertId();
+}
+
+/** Number of scores recorded across a custom category's items (for the delete-confirm warning). */
+function major_exam_category_score_count(PDO $pdo, int $categoryId): int
+{
+    $stmt = $pdo->prepare(
+        'SELECT COUNT(*) FROM class_assessment_scores cas
+         INNER JOIN class_assessment_items cai ON cai.id = cas.item_id
+         WHERE cai.category_id = :id'
+    );
+    $stmt->execute([':id' => $categoryId]);
+    return (int) $stmt->fetchColumn();
+}
+
+/** Deletes a custom major exam category; its items/scores cascade via FKs. */
+function delete_major_exam_category(PDO $pdo, int $classId, int $categoryId): bool
+{
+    $stmt = $pdo->prepare('DELETE FROM class_major_exam_categories WHERE id = :id AND class_id = :c');
+    $stmt->execute([':id' => $categoryId, ':c' => $classId]);
+    return $stmt->rowCount() > 0;
+}
+
+/**
+ * Resolves display metadata for any assessment type, built-in or custom, in the
+ * same shape as assessment_types()'s entries — the single place render code should
+ * look up label/plural/view/icon/default_max instead of indexing assessment_types()
+ * directly (which only knows the 4 built-ins).
+ */
+function resolve_assessment_type_meta(PDO $pdo, int $classId, string $type): array
+{
+    $builtIn = assessment_types();
+    if (isset($builtIn[$type])) {
+        return $builtIn[$type] + ['is_custom' => false, 'category_id' => 0];
+    }
+
+    $category = get_major_exam_category_by_slug($pdo, $classId, $type);
+    $label = $category ? (string) $category['label'] : ucfirst(str_replace('_', ' ', $type));
+
+    return [
+        'label' => $label,
+        'plural' => $label,
+        'view' => 'major-exam',
+        'icon' => 'bi-mortarboard',
+        'default_max' => 100,
+        'is_custom' => true,
+        'category_id' => $category ? (int) $category['id'] : 0,
+    ];
+}
+
+/**
+ * Configured item totals per type, keyed by type string. Built-in types read the
+ * fixed `class_assessment_settings` columns; any other key present (custom major
+ * exam categories) is overlaid from the generic `class_assessment_type_totals` table.
+ */
 function get_assessment_settings(PDO $pdo, int $classId): array
 {
     $columns = assessment_setting_columns();
@@ -177,26 +374,40 @@ function get_assessment_settings(PDO $pdo, int $classId): array
         $settings[$type] = ($row && $row[$column] !== null) ? (int) $row[$column] : null;
     }
 
+    $customStmt = $pdo->prepare('SELECT type, total_items FROM class_assessment_type_totals WHERE class_id = :c');
+    $customStmt->execute([':c' => $classId]);
+    foreach ($customStmt->fetchAll() as $customRow) {
+        $settings[(string) $customRow['type']] = $customRow['total_items'] !== null ? (int) $customRow['total_items'] : null;
+    }
+
     return $settings;
 }
 
 function save_assessment_total(PDO $pdo, int $classId, string $type, int $total): void
 {
     $columns = assessment_setting_columns();
-    if (!isset($columns[$type])) {
+
+    if (isset($columns[$type])) {
+        $column = $columns[$type];
+        $stmt = $pdo->prepare(
+            'INSERT INTO class_assessment_settings (class_id, ' . $column . ')
+             VALUES (:class_id, :total)
+             ON DUPLICATE KEY UPDATE ' . $column . ' = VALUES(' . $column . ')'
+        );
+        $stmt->execute([
+            ':class_id' => $classId,
+            ':total' => $total,
+        ]);
         return;
     }
 
-    $column = $columns[$type];
+    // Custom major exam category -> the generic per-class-per-type totals table.
     $stmt = $pdo->prepare(
-        'INSERT INTO class_assessment_settings (class_id, ' . $column . ')
-         VALUES (:class_id, :total)
-         ON DUPLICATE KEY UPDATE ' . $column . ' = VALUES(' . $column . ')'
+        'INSERT INTO class_assessment_type_totals (class_id, type, total_items)
+         VALUES (:class_id, :type, :total)
+         ON DUPLICATE KEY UPDATE total_items = VALUES(total_items)'
     );
-    $stmt->execute([
-        ':class_id' => $classId,
-        ':total' => $total,
-    ]);
+    $stmt->execute([':class_id' => $classId, ':type' => $type, ':total' => $total]);
 }
 
 /**
@@ -232,7 +443,9 @@ function assessment_total_from_input($raw): array
  */
 function sync_assessment_items(PDO $pdo, int $classId, string $type, int $total): array
 {
-    $label = assessment_types()[$type]['label'];
+    $meta = resolve_assessment_type_meta($pdo, $classId, $type);
+    $label = $meta['label'];
+    $categoryId = $meta['is_custom'] && $meta['category_id'] > 0 ? $meta['category_id'] : null;
 
     $itemsStmt = $pdo->prepare(
         'SELECT cai.id, cai.position,
@@ -250,16 +463,17 @@ function sync_assessment_items(PDO $pdo, int $classId, string $type, int $total)
 
     if (count($items) < $total) {
         $insertStmt = $pdo->prepare(
-            'INSERT INTO class_assessment_items (class_id, type, position, title, max_score)
-             VALUES (:class_id, :type, :position, :title, :max_score)'
+            'INSERT INTO class_assessment_items (class_id, type, category_id, position, title, max_score)
+             VALUES (:class_id, :type, :category_id, :position, :title, :max_score)'
         );
         $maxPosition = !empty($items) ? (int) end($items)['position'] : 0;
-        $defaultMax = assessment_default_max($type);
+        $defaultMax = (int) $meta['default_max'];
 
         for ($position = $maxPosition + 1; count($items) + $added < $total; $position++) {
             $insertStmt->execute([
                 ':class_id' => $classId,
                 ':type' => $type,
+                ':category_id' => $categoryId,
                 ':position' => $position,
                 ':title' => $label . ' ' . $position,
                 ':max_score' => $defaultMax,
@@ -283,31 +497,30 @@ function sync_assessment_items(PDO $pdo, int $classId, string $type, int $total)
     return ['added' => $added, 'removed' => $removed, 'kept_graded' => $keptGraded];
 }
 
-function assessment_default_title(string $type, int $position): string
-{
-    return assessment_types()[$type]['label'] . ' ' . $position;
-}
-
 /**
  * Appends a new item after the last position with default title/max score, and
  * keeps the configured total in sync. Returns the new item id.
  */
 function add_assessment_item(PDO $pdo, int $classId, string $type): int
 {
+    $meta = resolve_assessment_type_meta($pdo, $classId, $type);
+    $categoryId = $meta['is_custom'] && $meta['category_id'] > 0 ? $meta['category_id'] : null;
+
     $posStmt = $pdo->prepare('SELECT COALESCE(MAX(position), 0) FROM class_assessment_items WHERE class_id = :c AND type = :t');
     $posStmt->execute([':c' => $classId, ':t' => $type]);
     $position = (int) $posStmt->fetchColumn() + 1;
 
     $ins = $pdo->prepare(
-        'INSERT INTO class_assessment_items (class_id, type, position, title, max_score)
-         VALUES (:c, :t, :p, :title, :max)'
+        'INSERT INTO class_assessment_items (class_id, type, category_id, position, title, max_score)
+         VALUES (:c, :t, :cat, :p, :title, :max)'
     );
     $ins->execute([
         ':c' => $classId,
         ':t' => $type,
+        ':cat' => $categoryId,
         ':p' => $position,
-        ':title' => assessment_default_title($type, $position),
-        ':max' => assessment_default_max($type),
+        ':title' => $meta['label'] . ' ' . $position,
+        ':max' => (int) $meta['default_max'],
     ]);
     $newId = (int) $pdo->lastInsertId();
 
@@ -333,7 +546,7 @@ function delete_assessment_item(PDO $pdo, int $itemId): void
 function resequence_assessment_items(PDO $pdo, int $classId, string $type): void
 {
     $items = get_assessment_items($pdo, $classId, $type); // ordered by position
-    $label = assessment_types()[$type]['label'];
+    $label = resolve_assessment_type_meta($pdo, $classId, $type)['label'];
     $upd = $pdo->prepare('UPDATE class_assessment_items SET position = :p, title = :title WHERE id = :id');
 
     $newPos = 1;

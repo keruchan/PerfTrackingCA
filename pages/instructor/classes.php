@@ -7,9 +7,44 @@ require_once __DIR__ . '/../../includes/attendance_management.php';
 require_once __DIR__ . '/../../includes/participation_management.php';
 require_once __DIR__ . '/../../includes/assessment_management.php';
 require_once __DIR__ . '/../../includes/grouping_management.php';
+require_once __DIR__ . '/../../includes/requirement_component_management.php';
+require_once __DIR__ . '/../../includes/admin_management.php';
 require_once __DIR__ . '/../../includes/insights_management.php';
 require_once __DIR__ . '/../../includes/insights_render.php';
 require_once __DIR__ . '/../../includes/dashboard_layout.php';
+
+/**
+ * Raw (non-url_for-wrapped) class-relative path for an assessment type's
+ * workspace — for use with redirect_to(), which applies url_for() itself.
+ * Built-in types (activity/quiz/midterm/finals) keep their dedicated view slug
+ * with no query param; instructor-added custom Major Exam categories all share
+ * the generic `major-exam` view, disambiguated by `?category=slug`.
+ */
+function assessment_type_redirect_path(array $typeMeta, string $type, int $classId, array $extraParams = []): string
+{
+    $params = $extraParams;
+    if (!empty($typeMeta['is_custom'])) {
+        $params = ['category' => $type] + $params;
+    }
+    $path = 'classes/' . $classId . '/' . $typeMeta['view'];
+    return $params ? $path . '?' . http_build_query($params) : $path;
+}
+
+/**
+ * url_for()-wrapped equivalent of assessment_type_redirect_path(), for <a href>
+ * and <form action> targets (every one of them, including same-view POSTs, since
+ * a custom type's view slug is shared across all its class's custom categories —
+ * the `?category=slug` is the only thing telling the next page load which one).
+ */
+function assessment_type_href(array $typeMeta, string $type, int $classId, array $extraParams = []): string
+{
+    $params = $extraParams;
+    if (!empty($typeMeta['is_custom'])) {
+        $params = ['category' => $type] + $params;
+    }
+    $href = instructor_class_route($classId, $typeMeta['view']);
+    return $params ? $href . '?' . http_build_query($params) : $href;
+}
 
 require_role('instructor');
 
@@ -18,6 +53,7 @@ if ($instructorId === null) {
     redirect_to('pages/auth/logout.php');
 }
 
+ensure_class_management_schema($pdo);
 ensure_attendance_schema($pdo);
 ensure_participation_schema($pdo);
 ensure_assessment_schema($pdo);
@@ -27,6 +63,12 @@ ensure_insights_schema($pdo);
 $errors = [];
 $successMessage = '';
 $formData = class_form_defaults();
+// Prefill the Create Class form's dean/department fields from the admin-level defaults
+// (Settings -> dean name, institution name) so the instructor isn't retyping the same
+// values every time; still fully editable per class, and required either way.
+$adminSettingsForDeanDefault = get_admin_settings($pdo);
+$formData['dean_name'] = (string) ($adminSettingsForDeanDefault['general.dean_name']['value'] ?? '');
+$formData['department'] = (string) ($adminSettingsForDeanDefault['general.institution_name']['value'] ?? '');
 $scheduleData = attendance_schedule_defaults();
 $assessmentTotals = array_fill_keys(array_keys(assessment_types()), null);
 $assessmentTotalsInput = array_fill_keys(array_keys(assessment_types()), '');
@@ -72,14 +114,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    if (in_array($postedAction, ['edit', 'archive', 'delete', 'meeting_add', 'meeting_save', 'assessment_configure', 'assessment_item_add'], true) && $classId <= 0) {
+    if (in_array($postedAction, ['edit', 'archive', 'delete', 'finalize', 'unfinalize', 'meeting_add', 'meeting_save', 'assessment_configure', 'assessment_item_add'], true) && $classId <= 0) {
         $errors[] = 'Class selection is invalid.';
     }
 
     if ($postedAction === 'assessment_configure') {
         $assessmentType = (string) ($_POST['assessment_type'] ?? '');
 
-        if (!isset(assessment_types()[$assessmentType])) {
+        if (!isset(assessment_types()[$assessmentType]) && get_major_exam_category_by_slug($pdo, $classId, $assessmentType) === null) {
             $errors[] = 'Assessment type is invalid.';
         }
 
@@ -92,7 +134,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($postedAction === 'assessment_item_add') {
         $addType = (string) ($_POST['assessment_type'] ?? '');
-        if (!isset(assessment_types()[$addType])) {
+        if (!isset(assessment_types()[$addType]) && get_major_exam_category_by_slug($pdo, $classId, $addType) === null) {
             $errors[] = 'Assessment type is invalid.';
         }
     }
@@ -232,15 +274,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Meeting selection is invalid.';
     }
 
+    if ($postedAction === 'requirement_save') {
+        $requirementSaveComponentId = (int) ($_POST['component_id'] ?? 0);
+        if ($meetingId <= 0) {
+            $errors[] = 'Meeting selection is invalid.';
+        }
+        if ($requirementSaveComponentId <= 0) {
+            $errors[] = 'Requirement component selection is invalid.';
+        }
+    }
+
     if (empty($errors)) {
         try {
             if ($postedAction === 'create') {
+                $existingEditableClasses = array_values(array_filter(
+                    get_all_instructor_classes($pdo, $instructorId),
+                    static fn (array $class): bool => $class['status'] !== 'archived' && $class['finalized_at'] === null
+                ));
                 $classCode = generate_class_code($pdo);
                 $insertStmt = $pdo->prepare(
                     'INSERT INTO classes
-                        (instructor_id, class_code, class_name, section, subject_code, subject_name, schedule, description, school_year, term, status)
+                        (instructor_id, class_code, class_name, section, subject_code, subject_name, schedule, description, school_year, term, status, dean_name, department)
                      VALUES
-                        (:instructor_id, :class_code, :class_name, :section, :subject_code, :subject_name, :schedule, :description, :school_year, :term, :status)'
+                        (:instructor_id, :class_code, :class_name, :section, :subject_code, :subject_name, :schedule, :description, :school_year, :term, :status, :dean_name, :department)'
                 );
                 $insertStmt->execute([
                     ':instructor_id' => $instructorId,
@@ -254,10 +310,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':school_year' => $formData['school_year'] !== '' ? $formData['school_year'] : null,
                     ':term' => $formData['term'] !== '' ? $formData['term'] : null,
                     ':status' => 'active',
+                    ':dean_name' => $formData['dean_name'],
+                    ':department' => $formData['department'],
                 ]);
                 $newClassId = (int) $pdo->lastInsertId();
                 save_class_teaching_schedule($pdo, $newClassId, $scheduleData);
                 regenerate_class_meetings($pdo, $newClassId);
+                seed_new_class_grading_config($pdo, $newClassId, get_instructor_grading_source_class_id($existingEditableClasses));
 
                 foreach ($assessmentTotals as $assessType => $assessTotal) {
                     if ($assessTotal !== null) {
@@ -273,8 +332,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($postedAction === 'edit') {
                 $editTargetClassId = $classId;
 
-                if (!instructor_class_exists($pdo, $instructorId, $classId, 'active')) {
-                    $errors[] = 'Class not found or no longer active.';
+                if (!instructor_class_editable($pdo, $instructorId, $classId)) {
+                    $errors[] = 'Class not found, no longer active, or finalized.';
                 } else {
                     $updateStmt = $pdo->prepare(
                         'UPDATE classes
@@ -285,7 +344,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                              schedule = :schedule,
                              description = :description,
                              school_year = :school_year,
-                             term = :term
+                             term = :term,
+                             dean_name = :dean_name,
+                             department = :department
                          WHERE id = :class_id AND instructor_id = :instructor_id AND status = "active"'
                     );
                     $updateStmt->execute([
@@ -297,6 +358,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':description' => $formData['description'] !== '' ? $formData['description'] : null,
                         ':school_year' => $formData['school_year'] !== '' ? $formData['school_year'] : null,
                         ':term' => $formData['term'] !== '' ? $formData['term'] : null,
+                        ':dean_name' => $formData['dean_name'],
+                        ':department' => $formData['department'],
                         ':class_id' => $classId,
                         ':instructor_id' => $instructorId,
                     ]);
@@ -336,6 +399,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($postedAction === 'delete') {
                 if (!instructor_class_exists($pdo, $instructorId, $classId)) {
                     $errors[] = 'Class not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, $classId)) {
+                    $errors[] = 'This class is finalized and cannot be deleted. Un-finalize it first if you need to.';
                 } else {
                     delete_instructor_class($pdo, $instructorId, $classId);
                     rotate_csrf_token('csrf_class_manage_token');
@@ -343,9 +408,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     redirect_to('pages/instructor/classes.php');
                 }
+            } elseif ($postedAction === 'finalize') {
+                if (!instructor_class_exists($pdo, $instructorId, $classId)) {
+                    $errors[] = 'Class not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, $classId)) {
+                    $errors[] = 'This class is already finalized.';
+                } else {
+                    finalize_instructor_class($pdo, $instructorId, $classId);
+                    rotate_csrf_token('csrf_class_manage_token');
+                    $_SESSION['class_success'] = 'Class finalized. Grades are now locked — here is the grade sheet.';
+
+                    redirect_to('pages/instructor/grade-sheet.php?class_id=' . $classId);
+                }
+            } elseif ($postedAction === 'unfinalize') {
+                if (!instructor_class_exists($pdo, $instructorId, $classId)) {
+                    $errors[] = 'Class not found.';
+                } elseif (!class_is_finalized($pdo, $instructorId, $classId)) {
+                    $errors[] = 'This class is not finalized.';
+                } else {
+                    unfinalize_instructor_class($pdo, $instructorId, $classId);
+                    rotate_csrf_token('csrf_class_manage_token');
+                    $_SESSION['class_success'] = 'Class un-finalized. It can be edited again.';
+
+                    redirect_to('classes/' . $classId);
+                }
             } elseif ($postedAction === 'meeting_add') {
-                if (!instructor_class_exists($pdo, $instructorId, $classId, 'active')) {
-                    $errors[] = 'Class not found or no longer active.';
+                if (!instructor_class_editable($pdo, $instructorId, $classId)) {
+                    $errors[] = 'Class not found, no longer active, or finalized.';
                 } else {
                     $newMeetingId = save_class_meeting($pdo, $classId, $meetingData);
                     rotate_csrf_token('csrf_class_manage_token');
@@ -358,6 +447,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (!$meeting || (int) $meeting['class_id'] !== $classId) {
                     $errors[] = 'Meeting not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, $classId)) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     save_class_meeting($pdo, $classId, $meetingData, $meetingId);
                     rotate_csrf_token('csrf_class_manage_token');
@@ -370,6 +461,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (!$meeting) {
                     $errors[] = 'Meeting not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, (int) $meeting['class_id'])) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     $attendanceInput = is_array($_POST['attendance'] ?? null) ? $_POST['attendance'] : [];
                     $absenceStudentIds = [];
@@ -412,6 +505,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (!$meeting) {
                     $errors[] = 'Meeting not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, (int) $meeting['class_id'])) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     save_participation_records(
                         $pdo,
@@ -425,11 +520,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     redirect_to('classes/' . (int) $meeting['class_id'] . '/participation?meeting_id=' . $meetingId);
                 }
-            } elseif ($postedAction === 'assessment_configure') {
-                if (!instructor_class_exists($pdo, $instructorId, $classId, 'active')) {
-                    $errors[] = 'Class not found or no longer active.';
+            } elseif ($postedAction === 'requirement_save') {
+                $meeting = meeting_belongs_to_instructor($pdo, $meetingId, $instructorId);
+                $requirementComponentForSave = $meeting ? get_requirement_component($pdo, (int) $meeting['class_id'], $requirementSaveComponentId) : null;
+
+                if (!$meeting) {
+                    $errors[] = 'Meeting not found.';
+                } elseif (!$requirementComponentForSave) {
+                    $errors[] = 'Requirement component not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, (int) $meeting['class_id'])) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
-                    $typeMeta = assessment_types()[$assessmentType];
+                    save_requirement_scores(
+                        $pdo,
+                        $requirementSaveComponentId,
+                        $meetingId,
+                        $_POST['component_score'] ?? [],
+                        $_POST['component_remarks'] ?? [],
+                        (int) $meeting['class_id'],
+                        (float) $requirementComponentForSave['max_score']
+                    );
+                    rotate_csrf_token('csrf_class_manage_token');
+                    $_SESSION['class_success'] = (string) $requirementComponentForSave['label'] . ' saved successfully.';
+
+                    redirect_to('classes/' . (int) $meeting['class_id'] . '/requirement?component=' . $requirementSaveComponentId . '&meeting_id=' . $meetingId);
+                }
+            } elseif ($postedAction === 'assessment_configure') {
+                if (!instructor_class_editable($pdo, $instructorId, $classId)) {
+                    $errors[] = 'Class not found, no longer active, or finalized.';
+                } else {
+                    $typeMeta = resolve_assessment_type_meta($pdo, $classId, $assessmentType);
                     save_assessment_total($pdo, $classId, $assessmentType, $configureTotal);
                     $syncResult = sync_assessment_items($pdo, $classId, $assessmentType, $configureTotal);
 
@@ -437,29 +557,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['class_success'] = $typeMeta['plural'] . ' configured successfully.'
                         . ($syncResult['added'] > 0 ? ' ' . $syncResult['added'] . ' item' . ($syncResult['added'] === 1 ? '' : 's') . ' generated.' : '');
 
-                    redirect_to('classes/' . $classId . '/' . $typeMeta['view']);
+                    redirect_to(assessment_type_redirect_path($typeMeta, $assessmentType, $classId));
                 }
             } elseif ($postedAction === 'assessment_item_add') {
-                if (!instructor_class_exists($pdo, $instructorId, $classId, 'active')) {
-                    $errors[] = 'Class not found or no longer active.';
+                if (!instructor_class_editable($pdo, $instructorId, $classId)) {
+                    $errors[] = 'Class not found, no longer active, or finalized.';
                 } else {
-                    $typeMeta = assessment_types()[$addType];
+                    $typeMeta = resolve_assessment_type_meta($pdo, $classId, $addType);
                     add_assessment_item($pdo, $classId, $addType);
 
                     rotate_csrf_token('csrf_class_manage_token');
                     $_SESSION['class_success'] = 'New ' . $typeMeta['label'] . ' added. Complete its setup to unlock grading.';
 
-                    redirect_to('classes/' . $classId . '/' . $typeMeta['view']);
+                    redirect_to(assessment_type_redirect_path($typeMeta, $addType, $classId));
                 }
             } elseif ($postedAction === 'assessment_item_delete') {
                 $deleteItem = assessment_item_belongs_to_instructor($pdo, $deleteItemId, $instructorId);
 
                 if (!$deleteItem) {
                     $errors[] = 'Item not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, (int) $deleteItem['class_id'])) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     $itemClassId = (int) $deleteItem['class_id'];
                     $itemType = (string) $deleteItem['type'];
-                    $typeMeta = assessment_types()[$itemType];
+                    $typeMeta = resolve_assessment_type_meta($pdo, $itemClassId, $itemType);
 
                     // Remove any activity-specific grouping tied only to this item, then delete
                     // the item (scores cascade) and renumber the remaining default labels.
@@ -470,18 +592,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     rotate_csrf_token('csrf_class_manage_token');
                     $_SESSION['class_success'] = $typeMeta['label'] . ' deleted. Remaining ' . strtolower($typeMeta['plural']) . ' were renumbered.';
 
-                    redirect_to('classes/' . $itemClassId . '/' . $typeMeta['view']);
+                    redirect_to(assessment_type_redirect_path($typeMeta, $itemType, $itemClassId));
                 }
             } elseif ($postedAction === 'assessment_item_save') {
                 $assessmentItem = assessment_item_belongs_to_instructor($pdo, $assessmentItemId, $instructorId);
 
                 if (!$assessmentItem) {
                     $errors[] = 'Item not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, (int) $assessmentItem['class_id'])) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     $itemClassId = (int) $assessmentItem['class_id'];
                     $itemType = (string) $assessmentItem['type'];
-                    $typeMeta = assessment_types()[$itemType];
-                    $supportsGroupMode = assessment_supports_group_mode($itemType);
+                    $typeMeta = resolve_assessment_type_meta($pdo, $itemClassId, $itemType);
+                    $supportsGroupMode = assessment_supports_group_mode($itemType, $pdo, $itemClassId);
                     $groupingRef = null;
                     $createdManualGrouping = false;
 
@@ -552,11 +676,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // A new manual grouping starts empty; open the group editor to assign students.
                         if ($createdManualGrouping) {
                             $_SESSION['class_success'] = $typeMeta['label'] . ' saved. Assign students to their groups below.';
-                            redirect_to('classes/' . $itemClassId . '/' . $typeMeta['view'] . '?item=' . $assessmentItemId . '&manage_groups=1');
+                            redirect_to(assessment_type_redirect_path($typeMeta, $itemType, $itemClassId, ['item' => $assessmentItemId, 'manage_groups' => 1]));
                         }
 
                         $_SESSION['class_success'] = $typeMeta['label'] . ' updated successfully.';
-                        redirect_to('classes/' . $itemClassId . '/' . $typeMeta['view']);
+                        redirect_to(assessment_type_redirect_path($typeMeta, $itemType, $itemClassId));
                     }
                 }
             } elseif ($postedAction === 'assessment_grade_save') {
@@ -566,9 +690,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Item not found.';
                 } elseif (!is_assessment_item_gradeable($gradeItem)) {
                     $errors[] = 'Complete the item setup before grading.';
+                } elseif (class_is_finalized($pdo, $instructorId, (int) $gradeItem['class_id'])) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     $itemClassId = (int) $gradeItem['class_id'];
-                    $typeMeta = assessment_types()[(string) $gradeItem['type']];
+                    $gradeItemType = (string) $gradeItem['type'];
+                    $typeMeta = resolve_assessment_type_meta($pdo, $itemClassId, $gradeItemType);
                     $itemMax = (float) $gradeItem['max_score'];
 
                     // Determine which students are newly graded / changed (before saving),
@@ -609,18 +736,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['class_success'] = 'Grades saved successfully.'
                         . ($skipped > 0 ? ' ' . $skipped . ' entr' . ($skipped === 1 ? 'y was' : 'ies were') . ' skipped for being out of range.' : '');
 
-                    redirect_to('classes/' . $itemClassId . '/' . $typeMeta['view'] . '?item=' . $gradeItemId);
+                    redirect_to(assessment_type_redirect_path($typeMeta, $gradeItemType, $itemClassId, ['item' => $gradeItemId]));
                 }
             } elseif ($postedAction === 'assessment_assign_grouping') {
                 $assignItem = assessment_item_belongs_to_instructor($pdo, $assignItemId, $instructorId);
+                $assignItemClassId = $assignItem ? (int) $assignItem['class_id'] : 0;
 
                 if (!$assignItem) {
                     $errors[] = 'Group assessment not found.';
-                } elseif (!assessment_supports_group_mode((string) $assignItem['type']) || (string) $assignItem['activity_mode'] !== 'group') {
+                } elseif (!assessment_supports_group_mode((string) $assignItem['type'], $pdo, $assignItemClassId) || (string) $assignItem['activity_mode'] !== 'group') {
                     $errors[] = 'Group assessment not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, $assignItemClassId)) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
-                    $itemClassId = (int) $assignItem['class_id'];
-                    $typeMeta = assessment_types()[(string) $assignItem['type']];
+                    $itemClassId = $assignItemClassId;
+                    $assignItemType = (string) $assignItem['type'];
+                    $typeMeta = resolve_assessment_type_meta($pdo, $itemClassId, $assignItemType);
                     $assignedGroupingId = 0;
 
                     if ($assignSource === 'new') {
@@ -649,16 +780,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $newIsManual = $assignSource === 'new' && ($assignConfig['method'] ?? '') === 'manual';
                         if ($newIsManual) {
                             $_SESSION['class_success'] = 'Manual grouping created. Assign students to their groups below.';
-                            redirect_to('classes/' . $itemClassId . '/' . $typeMeta['view'] . '?item=' . $assignItemId . '&manage_groups=1');
+                            redirect_to(assessment_type_redirect_path($typeMeta, $assignItemType, $itemClassId, ['item' => $assignItemId, 'manage_groups' => 1]));
                         }
 
                         $_SESSION['class_success'] = 'Grouping assigned. You can now grade this group assessment.';
-                        redirect_to('classes/' . $itemClassId . '/' . $typeMeta['view'] . '?item=' . $assignItemId);
+                        redirect_to(assessment_type_redirect_path($typeMeta, $assignItemType, $itemClassId, ['item' => $assignItemId]));
                     }
                 }
             } elseif ($postedAction === 'grouping_create') {
-                if (!instructor_class_exists($pdo, $instructorId, $classId, 'active')) {
-                    $errors[] = 'Class not found or no longer active.';
+                if (!instructor_class_editable($pdo, $instructorId, $classId)) {
+                    $errors[] = 'Class not found, no longer active, or finalized.';
                 } else {
                     $students = get_class_enrolled_students($pdo, $classId);
                     $students = array_map(static fn ($s) => ['id' => (int) $s['id'], 'name' => (string) $s['student_name']], $students);
@@ -677,6 +808,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (!$grouping || (int) $grouping['class_id'] !== $classId) {
                     $errors[] = 'Grouping not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, $classId)) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     $groupingName = trim((string) ($_POST['grouping_name'] ?? ''));
                     if ($groupingName !== '') {
@@ -715,6 +848,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (!$grouping || (int) $grouping['class_id'] !== $classId) {
                     $errors[] = 'Grouping not found.';
+                } elseif (class_is_finalized($pdo, $instructorId, $classId)) {
+                    $errors[] = 'This class is finalized and can no longer be edited.';
                 } else {
                     delete_grouping($pdo, $groupingId);
                     rotate_csrf_token('csrf_class_manage_token');
@@ -726,7 +861,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $errors[] = 'Class action is invalid.';
             }
         } catch (PDOException $e) {
-            error_log('[EDUPREDICT CLASS MANAGEMENT ERROR] ' . $e->getMessage());
+            error_log('[CLASSAIDE CLASS MANAGEMENT ERROR] ' . $e->getMessage());
             $errors[] = 'Unable to update the class at this time. Please try again later.';
         }
     }
@@ -734,7 +869,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!empty($errors)) {
         if ($postedAction === 'create') {
             $autoOpenModal = '#createClassModal';
-        } elseif ($postedAction === 'edit' && $classId > 0 && instructor_class_exists($pdo, $instructorId, $classId, 'active')) {
+        } elseif ($postedAction === 'edit' && $classId > 0 && instructor_class_editable($pdo, $instructorId, $classId)) {
             $editTargetClassId = $classId;
             $autoOpenModal = '#editClassModal-' . $classId;
         } elseif ($postedAction === 'assessment_item_save' && $assessmentItemId > 0) {
@@ -759,6 +894,9 @@ $baseClassSelect = 'SELECT
         c.term,
         c.description,
         c.status,
+        c.finalized_at,
+        c.dean_name,
+        c.department,
         c.created_at,
         (
             SELECT COUNT(*)
@@ -831,7 +969,25 @@ if ($selectedClass !== null) {
     $pageDescription = (string) $classViewMeta['description'];
 }
 
-$menu = instructor_sidebar_menu($allClasses, $selectedClassId);
+$sidebarRequirementComponents = [];
+$sidebarMajorExamCategories = [];
+
+if ($selectedClassId !== null) {
+    $activeSidebarComponentId = $classView === 'requirement' ? (int) ($_GET['component'] ?? 0) : 0;
+    $activeSidebarExamSlug = $classView === 'major-exam' ? (string) ($_GET['category'] ?? '') : '';
+
+    foreach (get_class_requirement_components($pdo, $selectedClassId) as $component) {
+        $component['is_active'] = $activeSidebarComponentId > 0 && (int) $component['id'] === $activeSidebarComponentId;
+        $sidebarRequirementComponents[] = $component;
+    }
+
+    foreach (get_class_major_exam_categories($pdo, $selectedClassId) as $category) {
+        $category['is_active'] = $activeSidebarExamSlug !== '' && (string) $category['slug'] === $activeSidebarExamSlug;
+        $sidebarMajorExamCategories[] = $category;
+    }
+}
+
+$menu = instructor_sidebar_menu($allClasses, $selectedClassId, $sidebarRequirementComponents, $sidebarMajorExamCategories);
 
 function academic_term_options(): array
 {
@@ -1176,7 +1332,7 @@ function render_attendance_workspace(PDO $pdo, int $instructorId, array $class, 
             <section class="class-section mt-4">
                 <div class="section-heading">
                     <h2>Generated Meeting Schedule</h2>
-                    <button class="btn btn-edupredict" type="button" data-bs-toggle="modal" data-bs-target="#addMeetingModal">
+                    <button class="btn btn-classaide" type="button" data-bs-toggle="modal" data-bs-target="#addMeetingModal">
                         <i class="bi bi-plus-circle"></i> Add meeting
                     </button>
                 </div>
@@ -1246,7 +1402,7 @@ function render_attendance_workspace(PDO $pdo, int $instructorId, array $class, 
                                                         </div>
                                                         <div class="modal-footer">
                                                             <button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button>
-                                                            <button type="submit" class="btn btn-edupredict"><i class="bi bi-check2-circle"></i> Save meeting</button>
+                                                            <button type="submit" class="btn btn-classaide"><i class="bi bi-check2-circle"></i> Save meeting</button>
                                                         </div>
                                                     </form>
                                                 </div>
@@ -1316,7 +1472,7 @@ function render_attendance_workspace(PDO $pdo, int $instructorId, array $class, 
                             </div>
                             <?php render_student_search_empty(); ?>
                         </div>
-                        <button class="btn btn-edupredict w-100 mt-3" type="submit"><i class="bi bi-save"></i> Save attendance</button>
+                        <button class="btn btn-classaide w-100 mt-3" type="submit"><i class="bi bi-save"></i> Save attendance</button>
                     <?php endif; ?>
                 </form>
             <?php endif; ?>
@@ -1342,7 +1498,7 @@ function render_attendance_workspace(PDO $pdo, int $instructorId, array $class, 
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-edupredict"><i class="bi bi-plus-circle"></i> Add meeting</button>
+                        <button type="submit" class="btn btn-classaide"><i class="bi bi-plus-circle"></i> Add meeting</button>
                     </div>
                 </form>
             </div>
@@ -1693,7 +1849,7 @@ function render_participation_workspace(PDO $pdo, int $instructorId, array $clas
                         <span>No enrolled students yet.</span>
                     </div>
                 <?php else: ?>
-                    <button class="btn btn-edupredict w-100 mb-3" type="button" data-bs-toggle="modal" data-bs-target="#studentPickerModal">
+                    <button class="btn btn-classaide w-100 mb-3" type="button" data-bs-toggle="modal" data-bs-target="#studentPickerModal">
                         <i class="bi bi-shuffle"></i> Pick Student
                     </button>
 
@@ -1729,7 +1885,7 @@ function render_participation_workspace(PDO $pdo, int $instructorId, array $clas
                             <?php render_student_search_empty(); ?>
                         </div>
                         <p class="participation-hint"><i class="bi bi-info-circle"></i> Leave a score blank to clear that student's record. Max <?php echo e((string) $maxScore); ?>.</p>
-                        <button class="btn btn-edupredict w-100 mt-2" type="submit"><i class="bi bi-save"></i> Save participation</button>
+                        <button class="btn btn-classaide w-100 mt-2" type="submit"><i class="bi bi-save"></i> Save participation</button>
                     </form>
                 <?php endif; ?>
             <?php endif; ?>
@@ -1744,7 +1900,7 @@ function render_participation_workspace(PDO $pdo, int $instructorId, array $clas
     <?php
 }
 
-function render_student_picker_modal(array $meeting, array $pickerStudents, int $maxScore): void
+function render_student_picker_modal(array $meeting, array $pickerStudents, int $maxScore, string $markLabel = 'participation'): void
 {
     ?>
     <div class="modal fade" id="studentPickerModal" tabindex="-1" aria-labelledby="studentPickerModalLabel" aria-hidden="true">
@@ -1796,7 +1952,7 @@ function render_student_picker_modal(array $meeting, array $pickerStudents, int 
                             <div class="picker-selected-no" data-picker-no></div>
                             <div class="picker-mark-row">
                                 <input type="number" class="form-control" min="0" max="<?php echo e((string) $maxScore); ?>" step="0.5" placeholder="Score" data-picker-score>
-                                <button type="button" class="btn btn-edupredict" data-picker-mark><i class="bi bi-check2-circle"></i> Mark participation</button>
+                                <button type="button" class="btn btn-classaide" data-picker-mark><i class="bi bi-check2-circle"></i> Mark <?php echo e($markLabel); ?></button>
                             </div>
                             <div class="picker-mark-note" data-picker-marknote hidden></div>
                         </div>
@@ -1807,7 +1963,7 @@ function render_student_picker_modal(array $meeting, array $pickerStudents, int 
                 <div class="modal-footer">
                     <button type="button" class="btn btn-copy" data-bs-dismiss="modal">Done</button>
                     <button type="button" class="btn btn-copy" data-picker-refresh><i class="bi bi-arrow-clockwise"></i> Refresh Picks</button>
-                    <button type="button" class="btn btn-edupredict" data-picker-pick><i class="bi bi-shuffle"></i> Pick Student</button>
+                    <button type="button" class="btn btn-classaide" data-picker-pick><i class="bi bi-shuffle"></i> Pick Student</button>
                 </div>
             </div>
         </div>
@@ -1921,6 +2077,403 @@ function render_student_participation_modal(int $classId, array $studentOverview
     <?php
 }
 
+function render_requirement_component_workspace(PDO $pdo, int $instructorId, array $class, string $csrfToken, array $errors, string $successMessage, array $component): void
+{
+    $classId = (int) $class['id'];
+    $componentId = (int) $component['id'];
+    $meetings = get_class_meetings($pdo, $classId);
+
+    if (empty($meetings)) {
+        regenerate_class_meetings($pdo, $classId);
+        $meetings = get_class_meetings($pdo, $classId);
+    }
+
+    $componentCounts = get_requirement_component_counts($pdo, $componentId, $classId);
+    foreach ($meetings as $index => $meeting) {
+        $meetings[$index]['component_count'] = $componentCounts[(int) $meeting['id']] ?? 0;
+    }
+
+    $summary = get_requirement_component_summary($pdo, $classId, $componentId);
+    $maxScore = (float) $component['max_score'];
+    $maxScoreLabel = format_score($maxScore);
+    $visualStateMeta = meeting_visual_state_meta();
+
+    $selectedMeetingId = (int) ($_GET['meeting_id'] ?? 0);
+    $selectedMeeting = null;
+    $meetingSelectionNotice = '';
+
+    foreach ($meetings as $meeting) {
+        if ((int) $meeting['id'] === $selectedMeetingId) {
+            $selectedMeeting = $meeting;
+            break;
+        }
+    }
+
+    if ($selectedMeeting === null && $selectedMeetingId > 0 && !empty($meetings)) {
+        $selectedMeeting = $meetings[0];
+        $meetingSelectionNotice = 'The selected meeting was refreshed. Showing the first available meeting instead.';
+    }
+
+    $students = $selectedMeeting ? get_students_with_requirement_score($pdo, $classId, $componentId, (int) $selectedMeeting['id']) : [];
+
+    // Build the picker dataset for the selected meeting.
+    $pickerStudents = [];
+    foreach ($students as $student) {
+        $pickerStudents[] = [
+            'id' => (int) $student['id'],
+            'name' => (string) $student['student_name'],
+            'student_no' => (string) ($student['student_no'] ?? ''),
+            'absent' => ($student['attendance_status'] ?? null) === 'absent',
+            'graded' => $student['component_score'] !== null,
+        ];
+    }
+
+    $meetingsByWeek = [];
+    foreach ($meetings as $meeting) {
+        $meetingsByWeek[(int) $meeting['week_number']][] = $meeting;
+    }
+
+    $weekKeys = array_keys($meetingsByWeek);
+    $currentWeek = attendance_current_week_number($meetings);
+    $currentWeekIndex = array_search($currentWeek, $weekKeys, true);
+    $currentWeekIndex = $currentWeekIndex === false ? 0 : $currentWeekIndex;
+    $lastWeekIndex = max(0, count($weekKeys) - 1);
+    $visibleStart = max(0, $currentWeekIndex - 1);
+    $visibleEnd = min($lastWeekIndex, $currentWeekIndex + 1);
+
+    if ($selectedMeeting !== null) {
+        $selectedWeekIndex = array_search((int) $selectedMeeting['week_number'], $weekKeys, true);
+
+        if ($selectedWeekIndex !== false) {
+            $visibleStart = min($visibleStart, $selectedWeekIndex);
+            $visibleEnd = max($visibleEnd, $selectedWeekIndex);
+        }
+    }
+
+    $allEnrolledStudents = get_class_enrolled_students($pdo, $classId);
+    $componentMatrix = get_class_requirement_matrix($pdo, $classId, $componentId);
+    $studentOverview = build_student_participation_overview($allEnrolledStudents, $meetings, $componentMatrix);
+    $componentLabel = (string) $component['label'];
+    $sheetRoute = instructor_class_route($classId, 'requirement') . '?component=' . $componentId;
+    $modalId = 'studentRequirementModal' . $componentId;
+    ?>
+    <section class="attendance-layout mt-4">
+        <div class="attendance-main">
+            <?php if ($successMessage !== ''): ?>
+                <div class="alert alert-success" role="alert"><?php echo e($successMessage); ?></div>
+            <?php endif; ?>
+
+            <?php if (!empty($errors)): ?>
+                <div class="alert alert-danger" role="alert">
+                    <ul class="mb-0">
+                        <?php foreach ($errors as $error): ?>
+                            <li><?php echo e($error); ?></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($meetingSelectionNotice !== ''): ?>
+                <div class="alert alert-warning" role="alert"><?php echo e($meetingSelectionNotice); ?></div>
+            <?php endif; ?>
+
+            <div class="section-heading compact">
+                <h2><?php echo e($componentLabel); ?> Overview</h2>
+                <button class="btn btn-copy" type="button" data-bs-toggle="modal" data-bs-target="#<?php echo e($modalId); ?>" data-reset-student-modal>
+                    <i class="bi bi-people"></i> View Student <?php echo e($componentLabel); ?>
+                </button>
+            </div>
+
+            <div class="metric-grid attendance-metrics">
+                <article class="metric-card tone-emerald">
+                    <div class="metric-icon"><i class="bi bi-star-half"></i></div>
+                    <div>
+                        <div class="metric-label">Average score</div>
+                        <div class="metric-value"><?php echo e((string) $summary['avg_score']); ?></div>
+                        <div class="metric-note">Out of <?php echo e($maxScoreLabel); ?> across all records.</div>
+                    </div>
+                </article>
+                <article class="metric-card tone-indigo">
+                    <div class="metric-icon"><i class="bi bi-hand-index-thumb"></i></div>
+                    <div>
+                        <div class="metric-label">Total records</div>
+                        <div class="metric-value"><?php echo e((string) $summary['total_records']); ?></div>
+                        <div class="metric-note">Recorded across all meetings.</div>
+                    </div>
+                </article>
+                <article class="metric-card tone-amber">
+                    <div class="metric-icon"><i class="bi bi-people"></i></div>
+                    <div>
+                        <div class="metric-label">Students covered</div>
+                        <div class="metric-value"><?php echo e((string) $summary['coverage']); ?>%</div>
+                        <div class="metric-note"><?php echo e((string) $summary['active_participants']); ?> of <?php echo e((string) $summary['enrolled']); ?> students.</div>
+                    </div>
+                </article>
+                <article class="metric-card">
+                    <div class="metric-icon"><i class="bi bi-calendar2-check"></i></div>
+                    <div>
+                        <div class="metric-label">Sessions recorded</div>
+                        <div class="metric-value"><?php echo e((string) $summary['sessions_recorded']); ?></div>
+                        <div class="metric-note">Of <?php echo e((string) $summary['counted_meetings']); ?> regular meetings.</div>
+                    </div>
+                </article>
+                <article class="metric-card">
+                    <div class="metric-icon"><i class="bi bi-hourglass-split"></i></div>
+                    <div>
+                        <div class="metric-label">Pending sessions</div>
+                        <div class="metric-value"><?php echo e((string) max(0, (int) $summary['counted_meetings'] - (int) $summary['sessions_recorded'])); ?></div>
+                        <div class="metric-note">Regular meetings without a record.</div>
+                    </div>
+                </article>
+            </div>
+
+            <section class="class-section mt-4">
+                <div class="section-heading">
+                    <h2><?php echo e($componentLabel); ?> Sessions</h2>
+                    <span>Grouped by week</span>
+                </div>
+
+                <?php if (empty($meetingsByWeek)): ?>
+                    <div class="empty-state large">
+                        <i class="bi bi-calendar2-week"></i>
+                        <span>No meetings generated yet. Update the teaching schedule to generate meetings.</span>
+                    </div>
+                <?php else: ?>
+                    <div class="meeting-week-nav">
+                        <button class="btn btn-copy" type="button" data-load-previous-weeks><i class="bi bi-chevron-up"></i> Load previous weeks</button>
+                        <span class="meeting-week-range-label" data-week-range-label></span>
+                        <button class="btn btn-copy" type="button" data-load-more-weeks>Load more weeks <i class="bi bi-chevron-down"></i></button>
+                    </div>
+                    <div class="meeting-week-list" data-meeting-weeks data-visible-start="<?php echo e((string) $visibleStart); ?>" data-visible-end="<?php echo e((string) $visibleEnd); ?>">
+                        <?php foreach (array_values($meetingsByWeek) as $weekIndex => $weekMeetings): ?>
+                            <?php $weekNumber = (int) $weekMeetings[0]['week_number']; ?>
+                            <div class="meeting-week" data-week-index="<?php echo e((string) $weekIndex); ?>" data-week-number="<?php echo e((string) $weekNumber); ?>">
+                                <h3>
+                                    Week <?php echo e((string) $weekNumber); ?>
+                                    <?php if ($weekNumber === $currentWeek): ?><span class="current-week-flag">Current</span><?php endif; ?>
+                                </h3>
+                                <div class="meeting-list">
+                                    <?php foreach ($weekMeetings as $meeting): ?>
+                                        <?php
+                                        $isSelected = $selectedMeeting && (int) $selectedMeeting['id'] === (int) $meeting['id'];
+                                        $dateLabel = date('M j', strtotime((string) $meeting['meeting_date']));
+                                        $statusLabel = attendance_statuses()[$meeting['status']] ?? 'Regular';
+                                        $recordCount = (int) $meeting['component_count'];
+                                        $isInactiveMeeting = in_array($meeting['status'], ['holiday', 'cancelled'], true);
+                                        ?>
+                                        <article class="meeting-item <?php echo $isSelected ? 'active' : ''; ?> <?php echo $isInactiveMeeting ? 'is-inactive' : ''; ?>">
+                                            <div>
+                                                <strong><?php echo e($dateLabel); ?> &bull; <?php echo e($meeting['meeting_type']); ?></strong>
+                                                <span>
+                                                    <?php echo e($statusLabel); ?><?php echo !empty($meeting['topic']) ? ' &middot; ' . e($meeting['topic']) : ''; ?>
+                                                </span>
+                                                <?php if ($recordCount > 0): ?>
+                                                    <span class="meeting-status-badge is-completed"><i class="bi bi-check-circle-fill"></i> <?php echo e((string) $recordCount); ?> recorded</span>
+                                                <?php elseif ($isInactiveMeeting): ?>
+                                                    <span class="meeting-status-badge is-<?php echo e((string) $meeting['status']); ?>"><i class="bi <?php echo e($visualStateMeta[$meeting['status']]['icon']); ?>"></i> <?php echo e($visualStateMeta[$meeting['status']]['label']); ?></span>
+                                                <?php elseif ((string) $meeting['meeting_date'] > date('Y-m-d')): ?>
+                                                    <span class="meeting-status-badge is-upcoming"><i class="bi bi-calendar2-week"></i> Upcoming</span>
+                                                <?php else: ?>
+                                                    <span class="meeting-status-badge is-pending"><i class="bi bi-dash-circle"></i> None yet</span>
+                                                <?php endif; ?>
+                                            </div>
+                                            <div class="meeting-actions">
+                                                <a class="btn btn-copy" href="<?php echo e($sheetRoute . '&meeting_id=' . (int) $meeting['id']); ?>"><i class="bi bi-chat-square-text"></i> Sheet</a>
+                                            </div>
+                                        </article>
+                                    <?php endforeach; ?>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </section>
+        </div>
+
+        <aside class="attendance-sheet-panel">
+            <?php if (!$selectedMeeting): ?>
+                <div class="section-heading">
+                    <h2><?php echo e($componentLabel); ?> Sheet</h2>
+                    <span>Select meeting</span>
+                </div>
+                <div class="empty-state large">
+                    <i class="bi bi-chat-square-text"></i>
+                    <span>Select a meeting to record <?php echo e($componentLabel); ?>.</span>
+                </div>
+            <?php else: ?>
+                <div class="section-heading">
+                    <h2><?php echo e(date('M j, Y', strtotime((string) $selectedMeeting['meeting_date']))); ?></h2>
+                    <span><?php echo e($selectedMeeting['meeting_type']); ?></span>
+                </div>
+                <div class="attendance-sheet-meta">
+                    <span><i class="bi bi-tag"></i><?php echo e(attendance_statuses()[$selectedMeeting['status']] ?? 'Regular'); ?></span>
+                    <span><i class="bi bi-journal-text"></i><?php echo e($selectedMeeting['topic'] ?: 'No topic'); ?></span>
+                </div>
+
+                <?php if (empty($students)): ?>
+                    <div class="empty-state large">
+                        <i class="bi bi-people"></i>
+                        <span>No enrolled students yet.</span>
+                    </div>
+                <?php else: ?>
+                    <button class="btn btn-classaide w-100 mb-3" type="button" data-bs-toggle="modal" data-bs-target="#studentPickerModal">
+                        <i class="bi bi-shuffle"></i> Pick Student
+                    </button>
+
+                    <form method="post" action="<?php echo e($sheetRoute . '&meeting_id=' . (int) $selectedMeeting['id']); ?>" data-participation-sheet>
+                        <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
+                        <input type="hidden" name="class_action" value="requirement_save">
+                        <input type="hidden" name="class_id" value="<?php echo e((string) $classId); ?>">
+                        <input type="hidden" name="component_id" value="<?php echo e((string) $componentId); ?>">
+                        <input type="hidden" name="meeting_id" value="<?php echo e((string) $selectedMeeting['id']); ?>">
+
+                        <div data-student-search-scope>
+                            <?php render_student_search_bar(); ?>
+                            <div class="participation-student-list" data-student-search-list>
+                                <?php foreach ($students as $student): ?>
+                                    <?php
+                                    $isAbsent = ($student['attendance_status'] ?? null) === 'absent';
+                                    $scoreValue = $student['component_score'] !== null ? format_score($student['component_score']) : '';
+                                    ?>
+                                    <div class="participation-student-row <?php echo $isAbsent ? 'is-absent' : ''; ?>" data-participation-student="<?php echo e((string) $student['id']); ?>" data-search-terms="<?php echo e(student_search_terms($student)); ?>">
+                                        <span class="participation-student-identity">
+                                            <strong><?php echo e($student['student_name']); ?></strong>
+                                            <small>
+                                                <?php echo e($student['student_no'] ?: 'No student number'); ?>
+                                                <?php if ($isAbsent): ?><span class="status-pill small status-absent">Absent</span><?php endif; ?>
+                                            </small>
+                                        </span>
+                                        <span class="participation-score-field">
+                                            <input type="number" class="form-control" name="component_score[<?php echo e((string) $student['id']); ?>]" value="<?php echo e($scoreValue); ?>" min="0" max="<?php echo e($maxScoreLabel); ?>" step="0.5" placeholder="—" data-participation-score aria-label="<?php echo e($componentLabel); ?> score for <?php echo e($student['student_name']); ?>">
+                                            <input type="hidden" name="component_remarks[<?php echo e((string) $student['id']); ?>]" value="<?php echo e((string) ($student['component_remarks'] ?? '')); ?>" data-participation-remark>
+                                        </span>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                            <?php render_student_search_empty(); ?>
+                        </div>
+                        <p class="participation-hint"><i class="bi bi-info-circle"></i> Leave a score blank to clear that student's record. Max <?php echo e($maxScoreLabel); ?>.</p>
+                        <button class="btn btn-classaide w-100 mt-2" type="submit"><i class="bi bi-save"></i> Save <?php echo e($componentLabel); ?></button>
+                    </form>
+                <?php endif; ?>
+            <?php endif; ?>
+        </aside>
+    </section>
+
+    <?php if ($selectedMeeting && !empty($students)): ?>
+        <?php render_student_picker_modal($selectedMeeting, $pickerStudents, (int) round($maxScore), $componentLabel); ?>
+    <?php endif; ?>
+
+    <?php render_student_requirement_modal($modalId, $componentLabel, $classId, $studentOverview, $meetings, $componentMatrix, $maxScoreLabel); ?>
+    <?php
+}
+
+function render_student_requirement_modal(string $modalId, string $componentLabel, int $classId, array $studentOverview, array $meetings, array $componentMatrix, string $maxScoreLabel): void
+{
+    ?>
+    <div class="modal fade" id="<?php echo e($modalId); ?>" tabindex="-1" aria-labelledby="<?php echo e($modalId); ?>Label" aria-hidden="true" data-student-history-modal>
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h2 class="modal-title h5" id="<?php echo e($modalId); ?>Label">Student <?php echo e($componentLabel); ?></h2>
+                        <p class="mb-0 text-secondary small">Select a student to view their full <?php echo e($componentLabel); ?> history.</p>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="student-attendance-panel is-active" data-student-panel="list">
+                        <?php if (empty($studentOverview)): ?>
+                            <div class="empty-state large">
+                                <i class="bi bi-people"></i>
+                                <span>No enrolled students yet.</span>
+                            </div>
+                        <?php else: ?>
+                            <div data-student-search-scope>
+                            <?php render_student_search_bar(); ?>
+                            <div class="student-overview-list" data-student-search-list>
+                                <?php foreach ($studentOverview as $student): ?>
+                                    <button type="button" class="student-overview-row" data-student-select="<?php echo e((string) $student['id']); ?>" data-search-terms="<?php echo e(student_search_terms($student)); ?>">
+                                        <span class="student-overview-identity">
+                                            <strong><?php echo e($student['student_name']); ?></strong>
+                                            <small><?php echo e($student['student_no'] ?: 'No student number'); ?></small>
+                                        </span>
+                                        <span class="student-overview-rate">
+                                            <?php if ($student['average'] === null): ?>
+                                                <span class="status-pill small tone-slate">No records yet</span>
+                                            <?php else: ?>
+                                                <span class="status-pill small tone-indigo">Avg <?php echo e((string) $student['average']); ?></span>
+                                                <small><?php echo e((string) $student['times']); ?> time<?php echo $student['times'] === 1 ? '' : 's'; ?> &middot; total <?php echo e((string) (float) $student['total']); ?></small>
+                                            <?php endif; ?>
+                                        </span>
+                                        <i class="bi bi-chevron-right"></i>
+                                    </button>
+                                <?php endforeach; ?>
+                            </div>
+                            <?php render_student_search_empty(); ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+
+                    <?php foreach ($studentOverview as $student): ?>
+                        <?php $history = build_student_participation_history($meetings, $componentMatrix, (int) $student['id']); ?>
+                        <div class="student-attendance-panel" data-student-panel="detail" data-student-id="<?php echo e((string) $student['id']); ?>">
+                            <button type="button" class="btn btn-copy mb-3" data-student-back><i class="bi bi-arrow-left"></i> All students</button>
+
+                            <div class="student-detail-header">
+                                <div>
+                                    <strong><?php echo e($student['student_name']); ?></strong>
+                                    <small><?php echo e($student['student_no'] ?: 'No student number'); ?></small>
+                                </div>
+                                <div class="student-detail-stats">
+                                    <?php if ($student['average'] === null): ?>
+                                        <span class="status-pill tone-slate">No records yet</span>
+                                    <?php else: ?>
+                                        <span class="status-pill tone-indigo">Avg <?php echo e((string) $student['average']); ?> / <?php echo e($maxScoreLabel); ?></span>
+                                        <span class="status-pill tone-emerald"><?php echo e((string) $student['times']); ?> time<?php echo $student['times'] === 1 ? '' : 's'; ?></span>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
+                            <?php
+                            $recorded = array_values(array_filter($history, static fn ($entry) => $entry['entry'] !== null));
+                            ?>
+                            <?php if (empty($recorded)): ?>
+                                <div class="empty-state large">
+                                    <i class="bi bi-chat-square-text"></i>
+                                    <span>No records yet.</span>
+                                </div>
+                            <?php else: ?>
+                                <div class="student-history-list">
+                                    <?php foreach ($recorded as $entry): ?>
+                                        <?php
+                                        $meeting = $entry['meeting'];
+                                        $dateLabel = date('M j, Y', strtotime((string) $meeting['meeting_date']));
+                                        $scoreText = format_score($entry['entry']['score']);
+                                        $scoreText = $scoreText === '' ? '0' : $scoreText;
+                                        ?>
+                                        <div class="student-history-row">
+                                            <span>
+                                                <strong><?php echo e($dateLabel); ?></strong>
+                                                <small>
+                                                    Week <?php echo e((string) $meeting['week_number']); ?> &bull; <?php echo e($meeting['meeting_type']); ?>
+                                                    <?php echo !empty($entry['entry']['remarks']) ? ' &middot; ' . e((string) $entry['entry']['remarks']) : ''; ?>
+                                                </small>
+                                            </span>
+                                            <span class="status-pill small tone-indigo"><?php echo e($scoreText); ?> / <?php echo e($maxScoreLabel); ?></span>
+                                        </div>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+        </div>
+    </div>
+    <?php
+}
+
 function render_edit_class_modal(PDO $pdo, array $class, string $csrfToken, array $errors = [], string $postedAction = '', int $editTargetClassId = 0, array $postedFormData = [], array $postedScheduleData = [], array $postedTotalsInput = []): void
 {
     $classId = (int) $class['id'];
@@ -1933,6 +2486,8 @@ function render_edit_class_modal(PDO $pdo, array $class, string $csrfToken, arra
         'school_year' => (string) ($class['school_year'] ?? ''),
         'term' => (string) ($class['term'] ?? ''),
         'description' => (string) ($class['description'] ?? ''),
+        'dean_name' => (string) ($class['dean_name'] ?? ''),
+        'department' => (string) ($class['department'] ?? ''),
     ];
     $editScheduleData = get_class_teaching_schedule($pdo, $classId);
     $assessmentSettings = get_assessment_settings($pdo, $classId);
@@ -2012,6 +2567,16 @@ function render_edit_class_modal(PDO $pdo, array $class, string $csrfToken, arra
                                     <?php render_academic_term_options($editFormData['term']); ?>
                                 </select>
                             </div>
+                            <div class="field">
+                                <label for="edit_dean_name_<?php echo e((string) $classId); ?>" class="form-label">Department dean / supervisor</label>
+                                <input type="text" class="form-control" id="edit_dean_name_<?php echo e((string) $classId); ?>" name="dean_name" value="<?php echo e($editFormData['dean_name']); ?>" maxlength="150" placeholder="e.g. Francis F. Balahadia, DIT" required>
+                                <small class="text-muted">Signs off on this class's finalized grade sheet ("Checked by").</small>
+                            </div>
+                            <div class="field">
+                                <label for="edit_department_<?php echo e((string) $classId); ?>" class="form-label">Department</label>
+                                <input type="text" class="form-control" id="edit_department_<?php echo e((string) $classId); ?>" name="department" value="<?php echo e($editFormData['department']); ?>" maxlength="150" placeholder="e.g. College of Information Technology" required>
+                                <small class="text-muted">Printed at the top of this class's finalized grade sheet.</small>
+                            </div>
                             <div class="field field-wide">
                                 <label for="edit_description_<?php echo e((string) $classId); ?>" class="form-label">Description</label>
                                 <textarea class="form-control" id="edit_description_<?php echo e((string) $classId); ?>" name="description" rows="4" maxlength="1000"><?php echo e($editFormData['description']); ?></textarea>
@@ -2024,7 +2589,7 @@ function render_edit_class_modal(PDO $pdo, array $class, string $csrfToken, arra
 
                     <div class="modal-footer">
                         <button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-edupredict"><i class="bi bi-check2-circle"></i> Save changes</button>
+                        <button type="submit" class="btn btn-classaide"><i class="bi bi-check2-circle"></i> Save changes</button>
                     </div>
                 </form>
             </div>
@@ -2036,7 +2601,7 @@ function render_edit_class_modal(PDO $pdo, array $class, string $csrfToken, arra
 function render_assessment_item_modal(PDO $pdo, int $classId, array $item, array $typeMeta, string $type, string $csrfToken, array $classGroupings, array $itemFieldErrors = []): void
 {
     $itemId = (int) $item['id'];
-    $supportsGroupMode = assessment_supports_group_mode($type);
+    $supportsGroupMode = assessment_supports_group_mode($type, $pdo, $classId);
 
     // On a failed save, repopulate the modal from exactly what the instructor submitted
     // (not the unchanged DB row) so their in-progress edits aren't lost, and so the inline
@@ -2062,7 +2627,7 @@ function render_assessment_item_modal(PDO $pdo, int $classId, array $item, array
                     </div>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <form method="post" action="<?php echo e(instructor_class_route($classId, $typeMeta['view'])); ?>" novalidate<?php echo $supportsGroupMode ? ' data-assessment-item-form' : ''; ?>>
+                <form method="post" action="<?php echo e(assessment_type_href($typeMeta, $type, $classId)); ?>" novalidate<?php echo $supportsGroupMode ? ' data-assessment-item-form' : ''; ?>>
                     <div class="modal-body">
                         <?php if ($isRepost): ?>
                             <div class="alert alert-danger" role="alert">
@@ -2154,7 +2719,7 @@ function render_assessment_item_modal(PDO $pdo, int $classId, array $item, array
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-edupredict"><i class="bi bi-check2-circle"></i> Save item</button>
+                        <button type="submit" class="btn btn-classaide"><i class="bi bi-check2-circle"></i> Save item</button>
                     </div>
                 </form>
             </div>
@@ -2190,7 +2755,7 @@ function render_assessment_grading(PDO $pdo, array $class, array $item, array $t
     $maxScore = (float) $item['max_score'];
     $maxValue = format_score($item['max_score']);
     $isGroup = assessment_item_is_group($item);
-    $backUrl = instructor_class_route($classId, $typeMeta['view']);
+    $backUrl = assessment_type_href($typeMeta, (string) $item['type'], $classId);
     $attendance = get_attendance_status_for_date($pdo, $classId, (string) ($item['scheduled_date'] ?? ''));
     ?>
     <section class="class-section mt-4">
@@ -2250,7 +2815,7 @@ function render_assessment_grading(PDO $pdo, array $class, array $item, array $t
                         <?php render_student_search_empty(); ?>
                     </div>
                     <p class="participation-hint mt-2"><i class="bi bi-info-circle"></i> Scores must be between 0 and <?php echo e($maxValue); ?>. Leave blank to clear a score.</p>
-                    <button class="btn btn-edupredict mt-2" type="submit"><i class="bi bi-save"></i> Save grades</button>
+                    <button class="btn btn-classaide mt-2" type="submit"><i class="bi bi-save"></i> Save grades</button>
                 </form>
             <?php endif; ?>
         <?php endif; ?>
@@ -2261,6 +2826,7 @@ function render_assessment_grading(PDO $pdo, array $class, array $item, array $t
 function render_group_grading_form(PDO $pdo, int $classId, array $item, float $maxScore, string $maxValue, string $csrfToken, array $typeMeta): void
 {
     $itemId = (int) $item['id'];
+    $itemType = (string) $item['type'];
     $groupingId = (int) ($item['grouping_id'] ?? 0);
     $grouping = $groupingId > 0 ? get_grouping_with_groups($pdo, $groupingId) : [];
     $attendance = get_attendance_status_for_date($pdo, $classId, (string) ($item['scheduled_date'] ?? ''));
@@ -2277,7 +2843,7 @@ function render_group_grading_form(PDO $pdo, int $classId, array $item, float $m
             <p>Select an existing class grouping or create an activity-specific grouping (saved only for this assessment item).</p>
         </div>
 
-        <form method="post" action="<?php echo e(instructor_class_route($classId, $typeMeta['view']) . '?item=' . $itemId); ?>" class="grouping-assign-form mt-3" data-grouping-assign novalidate>
+        <form method="post" action="<?php echo e(assessment_type_href($typeMeta, $itemType, $classId, ['item' => $itemId])); ?>" class="grouping-assign-form mt-3" data-grouping-assign novalidate>
             <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
             <input type="hidden" name="class_action" value="assessment_assign_grouping">
             <input type="hidden" name="item_id" value="<?php echo e((string) $itemId); ?>">
@@ -2310,7 +2876,7 @@ function render_group_grading_form(PDO $pdo, int $classId, array $item, float $m
                 <?php render_grouping_config_fields('assign_' . $itemId . '_'); ?>
             </div>
 
-            <button class="btn btn-edupredict mt-3" type="submit"><i class="bi bi-check2-circle"></i> Assign grouping &amp; continue</button>
+            <button class="btn btn-classaide mt-3" type="submit"><i class="bi bi-check2-circle"></i> Assign grouping &amp; continue</button>
         </form>
         <?php
         return;
@@ -2319,9 +2885,9 @@ function render_group_grading_form(PDO $pdo, int $classId, array $item, float $m
     $scores = get_item_scores_map($pdo, $itemId);
     ?>
     <div class="d-flex justify-content-end mt-4 mb-2">
-        <a class="btn btn-copy" href="<?php echo e(instructor_class_route($classId, $typeMeta['view']) . '?item=' . $itemId . '&manage_groups=1'); ?>"><i class="bi bi-diagram-3"></i> Manage groups</a>
+        <a class="btn btn-copy" href="<?php echo e(assessment_type_href($typeMeta, $itemType, $classId, ['item' => $itemId, 'manage_groups' => 1])); ?>"><i class="bi bi-diagram-3"></i> Manage groups</a>
     </div>
-    <form method="post" action="<?php echo e(instructor_class_route($classId, $typeMeta['view']) . '?item=' . $itemId); ?>" data-grading-sheet>
+    <form method="post" action="<?php echo e(assessment_type_href($typeMeta, $itemType, $classId, ['item' => $itemId])); ?>" data-grading-sheet>
         <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
         <input type="hidden" name="class_action" value="assessment_grade_save">
         <input type="hidden" name="item_id" value="<?php echo e((string) $itemId); ?>">
@@ -2382,7 +2948,7 @@ function render_group_grading_form(PDO $pdo, int $classId, array $item, float $m
         </div>
 
         <p class="participation-hint mt-2"><i class="bi bi-info-circle"></i> The group score applies to every member; edit any member below to override. Scores must be between 0 and <?php echo e($maxValue); ?>.</p>
-        <button class="btn btn-edupredict mt-2" type="submit"><i class="bi bi-save"></i> Save group grades</button>
+        <button class="btn btn-classaide mt-2" type="submit"><i class="bi bi-save"></i> Save group grades</button>
     </form>
     <?php
 }
@@ -2488,7 +3054,7 @@ function render_student_assessment_modal(int $classId, string $type, array $type
 function render_assessment_workspace(PDO $pdo, int $instructorId, array $class, string $csrfToken, array $errors, string $successMessage, string $type, int $editTargetItemId = 0, array $itemFieldErrors = []): void
 {
     $classId = (int) $class['id'];
-    $typeMeta = assessment_types()[$type];
+    $typeMeta = resolve_assessment_type_meta($pdo, $classId, $type);
     $settings = get_assessment_settings($pdo, $classId);
     $total = $settings[$type];
     $items = get_assessment_items($pdo, $classId, $type);
@@ -2508,7 +3074,7 @@ function render_assessment_workspace(PDO $pdo, int $instructorId, array $class, 
             if ($manageGroups && $isGroupItem && $itemGroupingId > 0) {
                 $itemGrouping = grouping_belongs_to_instructor($pdo, $itemGroupingId, $instructorId);
                 if ($itemGrouping && (int) $itemGrouping['class_id'] === $classId) {
-                    $backUrl = instructor_class_route($classId, $typeMeta['view']) . '?item=' . $requestedItemId;
+                    $backUrl = assessment_type_href($typeMeta, $type, $classId, ['item' => $requestedItemId]);
                     render_grouping_edit($pdo, $classId, $itemGrouping, $csrfToken, $errors, $successMessage, $backUrl, 'Back to grading');
                     return;
                 }
@@ -2545,13 +3111,13 @@ function render_assessment_workspace(PDO $pdo, int $instructorId, array $class, 
                 <h3><?php echo e($typeMeta['plural']); ?> have not been configured for this class yet.</h3>
                 <p>Set the total number of <?php echo e(strtolower($typeMeta['plural'])); ?> to generate <?php echo e($typeMeta['label']); ?> 1&hellip;N automatically. Each item can be renamed, edited, and graded later.</p>
 
-                <form method="post" action="<?php echo e(instructor_class_route($classId, $typeMeta['view'])); ?>" class="assessment-config-form" novalidate>
+                <form method="post" action="<?php echo e(assessment_type_href($typeMeta, $type, $classId)); ?>" class="assessment-config-form" novalidate>
                     <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
                     <input type="hidden" name="class_action" value="assessment_configure">
                     <input type="hidden" name="class_id" value="<?php echo e((string) $classId); ?>">
                     <input type="hidden" name="assessment_type" value="<?php echo e($type); ?>">
                     <input type="number" class="form-control" name="assessment_total" min="1" max="200" step="1" placeholder="Total <?php echo e(strtolower($typeMeta['plural'])); ?>" required aria-label="Total number of <?php echo e(strtolower($typeMeta['plural'])); ?>">
-                    <button class="btn btn-edupredict" type="submit"><i class="bi bi-magic"></i> Save &amp; generate</button>
+                    <button class="btn btn-classaide" type="submit"><i class="bi bi-magic"></i> Save &amp; generate</button>
                 </form>
 
                 <button class="btn btn-copy" type="button" data-bs-toggle="modal" data-bs-target="#editClassModal-<?php echo e((string) $classId); ?>">
@@ -2566,12 +3132,12 @@ function render_assessment_workspace(PDO $pdo, int $instructorId, array $class, 
                     <button class="btn btn-copy" type="button" data-bs-toggle="modal" data-bs-target="#studentAssessmentModal-<?php echo e($type); ?>" data-reset-student-modal>
                         <i class="bi bi-people"></i> View Student <?php echo e($typeMeta['plural']); ?>
                     </button>
-                    <form method="post" action="<?php echo e(instructor_class_route($classId, $typeMeta['view'])); ?>" class="d-inline">
+                    <form method="post" action="<?php echo e(assessment_type_href($typeMeta, $type, $classId)); ?>" class="d-inline">
                         <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
                         <input type="hidden" name="class_action" value="assessment_item_add">
                         <input type="hidden" name="class_id" value="<?php echo e((string) $classId); ?>">
                         <input type="hidden" name="assessment_type" value="<?php echo e($type); ?>">
-                        <button class="btn btn-edupredict" type="submit"><i class="bi bi-plus-circle"></i> Add <?php echo e($typeMeta['label']); ?></button>
+                        <button class="btn btn-classaide" type="submit"><i class="bi bi-plus-circle"></i> Add <?php echo e($typeMeta['label']); ?></button>
                     </form>
                 </div>
             </div>
@@ -2609,10 +3175,10 @@ function render_assessment_workspace(PDO $pdo, int $instructorId, array $class, 
                             </div>
                             <div class="meeting-actions">
                                 <?php if ($gradeable): ?>
-                                    <a class="btn btn-edupredict" href="<?php echo e(instructor_class_route($classId, $typeMeta['view']) . '?item=' . (int) $item['id']); ?>"><i class="bi bi-card-checklist"></i> Grade</a>
+                                    <a class="btn btn-classaide" href="<?php echo e(assessment_type_href($typeMeta, $type, $classId, ['item' => (int) $item['id']])); ?>"><i class="bi bi-card-checklist"></i> Grade</a>
                                 <?php endif; ?>
                                 <button class="btn btn-copy" type="button" data-bs-toggle="modal" data-bs-target="#editAssessmentItemModal-<?php echo e((string) $item['id']); ?>"><i class="bi bi-pencil-square"></i> Set up</button>
-                                <form method="post" action="<?php echo e(instructor_class_route($classId, $typeMeta['view'])); ?>" class="d-inline" data-confirm-action="Delete &quot;<?php echo e($item['title']); ?>&quot;?<?php echo $graded ? ' Its ' . (int) $item['score_count'] . ' recorded grade(s) will also be removed.' : ''; ?> Remaining <?php echo e(strtolower($typeMeta['plural'])); ?> will renumber automatically.">
+                                <form method="post" action="<?php echo e(assessment_type_href($typeMeta, $type, $classId)); ?>" class="d-inline" data-confirm-action="Delete &quot;<?php echo e($item['title']); ?>&quot;?<?php echo $graded ? ' Its ' . (int) $item['score_count'] . ' recorded grade(s) will also be removed.' : ''; ?> Remaining <?php echo e(strtolower($typeMeta['plural'])); ?> will renumber automatically.">
                                     <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
                                     <input type="hidden" name="class_action" value="assessment_item_delete">
                                     <input type="hidden" name="item_id" value="<?php echo e((string) $item['id']); ?>">
@@ -2706,7 +3272,7 @@ function render_groupings_workspace(PDO $pdo, int $instructorId, array $class, s
 
         <div class="section-heading">
             <h2>Class Groupings</h2>
-            <button class="btn btn-edupredict" type="button" data-bs-toggle="modal" data-bs-target="#createGroupingModal"><i class="bi bi-plus-circle"></i> New grouping</button>
+            <button class="btn btn-classaide" type="button" data-bs-toggle="modal" data-bs-target="#createGroupingModal"><i class="bi bi-plus-circle"></i> New grouping</button>
         </div>
         <p class="participation-hint mb-3"><i class="bi bi-info-circle"></i> Reusable groupings for group activities, projects, lab work, and presentations. Create by Random, Suggested (balanced), or Manual assignment.</p>
 
@@ -2763,7 +3329,7 @@ function render_groupings_workspace(PDO $pdo, int $instructorId, array $class, s
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-edupredict"><i class="bi bi-magic"></i> Generate grouping</button>
+                        <button type="submit" class="btn btn-classaide"><i class="bi bi-magic"></i> Generate grouping</button>
                     </div>
                 </form>
             </div>
@@ -2926,6 +3492,26 @@ function render_instructor_class_workspace(array $class, string $classView, arra
             <?php render_assessment_workspace($pdo, $instructorId, $class, $csrfToken, $errors, $successMessage, 'finals', $editTargetItemId, $itemFieldErrors); ?>
         <?php elseif ($classView === 'groupings'): ?>
             <?php render_groupings_workspace($pdo, $instructorId, $class, $csrfToken, $errors, $successMessage); ?>
+        <?php elseif ($classView === 'major-exam'): ?>
+            <?php
+            $majorExamCategorySlug = (string) ($_GET['category'] ?? '');
+            $majorExamCategory = $majorExamCategorySlug !== '' ? get_major_exam_category_by_slug($pdo, (int) $class['id'], $majorExamCategorySlug) : null;
+            ?>
+            <?php if ($majorExamCategory === null): ?>
+                <div class="empty-state large mt-4"><i class="bi bi-mortarboard"></i><span>This major exam category was not found. It may have been deleted.</span></div>
+            <?php else: ?>
+                <?php render_assessment_workspace($pdo, $instructorId, $class, $csrfToken, $errors, $successMessage, $majorExamCategorySlug, $editTargetItemId, $itemFieldErrors); ?>
+            <?php endif; ?>
+        <?php elseif ($classView === 'requirement'): ?>
+            <?php
+            $requirementComponentId = (int) ($_GET['component'] ?? 0);
+            $requirementComponent = $requirementComponentId > 0 ? get_requirement_component($pdo, (int) $class['id'], $requirementComponentId) : null;
+            ?>
+            <?php if ($requirementComponent === null): ?>
+                <div class="empty-state large mt-4"><i class="bi bi-list-check"></i><span>This requirement component was not found. It may have been deleted.</span></div>
+            <?php else: ?>
+                <?php render_requirement_component_workspace($pdo, $instructorId, $class, $csrfToken, $errors, $successMessage, $requirementComponent); ?>
+            <?php endif; ?>
         <?php elseif ($classView === 'dashboard'): ?>
             <?php render_insights_dashboard_workspace($pdo, $class); ?>
         <?php elseif ($classView === 'analytics'): ?>
@@ -3003,6 +3589,58 @@ function render_instructor_class_workspace(array $class, string $classView, arra
                     </div>
                 </article>
             </section>
+
+            <?php
+            $isFinalized = !empty($class['finalized_at']);
+            $finalizationReadiness = $isFinalized ? ['is_ready' => true, 'issues' => []] : get_class_finalization_readiness($pdo, $classId);
+            ?>
+            <section class="class-section mt-4">
+                <div class="section-heading">
+                    <h2>Class Finalization</h2>
+                    <span><?php echo $isFinalized ? 'Finalized' : 'Not finalized'; ?></span>
+                </div>
+
+                <?php if ($isFinalized): ?>
+                    <div class="alert alert-success" role="alert">
+                        <i class="bi bi-lock-fill"></i> This class was finalized on <?php echo e(date('M j, Y g:i A', strtotime((string) $class['finalized_at']))); ?>. Grades and records are locked — no further edits are allowed.
+                    </div>
+                    <div class="class-action-grid">
+                        <a class="btn btn-classaide" href="<?php echo e(url_for('pages/instructor/grade-sheet.php?class_id=' . $classId)); ?>" target="_blank" rel="noopener">
+                            <i class="bi bi-file-earmark-pdf"></i> View Grade Sheet
+                        </a>
+                        <form method="post" action="<?php echo e(url_for('pages/instructor/classes.php')); ?>" data-confirm-action="Un-finalize this class? It will become editable again and its records will no longer be protected from grading-settings changes.">
+                            <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
+                            <input type="hidden" name="class_action" value="unfinalize">
+                            <input type="hidden" name="class_id" value="<?php echo e((string) $classId); ?>">
+                            <button class="btn btn-copy" type="submit"><i class="bi bi-unlock"></i> Un-finalize</button>
+                        </form>
+                    </div>
+                <?php else: ?>
+                    <?php if (!$finalizationReadiness['is_ready']): ?>
+                        <div class="alert alert-warning" role="alert">
+                            <strong>Some grading is still incomplete:</strong>
+                            <ul class="mb-0">
+                                <?php foreach ($finalizationReadiness['issues'] as $issue): ?>
+                                    <li><?php echo e($issue['label']); ?>: <?php echo e((string) $issue['incomplete_count']); ?> of <?php echo e((string) $issue['total']); ?> student<?php echo (int) $issue['total'] === 1 ? '' : 's'; ?> incomplete</li>
+                                <?php endforeach; ?>
+                            </ul>
+                            <p class="mb-0 mt-2">You can still finalize — this is a heads-up, not a requirement.</p>
+                        </div>
+                    <?php endif; ?>
+                    <p>Finalizing locks this class from further edits (attendance, grades, groupings, settings) and generates its official grade sheet.</p>
+                    <div class="class-action-grid">
+                        <a class="btn btn-copy" href="<?php echo e(url_for('pages/instructor/grade-sheet.php?class_id=' . $classId)); ?>" target="_blank" rel="noopener">
+                            <i class="bi bi-file-earmark-pdf"></i> Preview Grade Sheet
+                        </a>
+                        <form method="post" action="<?php echo e(url_for('pages/instructor/classes.php')); ?>" data-confirm-action="<?php echo e('Finalize this class? It cannot be edited afterward except by un-finalizing.' . (!$finalizationReadiness['is_ready'] ? ' ' . count($finalizationReadiness['issues']) . ' grading component(s) are still incomplete — finalize anyway?' : '')); ?>">
+                            <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
+                            <input type="hidden" name="class_action" value="finalize">
+                            <input type="hidden" name="class_id" value="<?php echo e((string) $classId); ?>">
+                            <button class="btn btn-classaide" type="submit"><i class="bi bi-lock-fill"></i> Finalize Class</button>
+                        </form>
+                    </div>
+                <?php endif; ?>
+            </section>
         <?php else: ?>
             <article class="widget-panel class-workspace-panel mt-4">
                 <div class="section-heading">
@@ -3049,7 +3687,7 @@ render_dashboard_page([
                     <a class="btn btn-copy" href="<?php echo e(url_for('classes/archived')); ?>">
                         <i class="bi bi-archive"></i> Archived
                     </a>
-                    <button class="btn btn-edupredict" type="button" data-bs-toggle="modal" data-bs-target="#createClassModal">
+                    <button class="btn btn-classaide" type="button" data-bs-toggle="modal" data-bs-target="#createClassModal">
                         <i class="bi bi-plus-circle"></i> Create class
                     </button>
                 </div>
@@ -3099,7 +3737,12 @@ render_dashboard_page([
                                     <h3><?php echo e($class['class_name']); ?></h3>
                                     <p><?php echo e($class['subject_name']); ?><?php echo !empty($class['section']) ? ' &middot; ' . e($class['section']) : ''; ?></p>
                                 </div>
-                                <span class="status-pill small"><?php echo e($class['status']); ?></span>
+                                <div class="d-flex gap-1 align-items-start">
+                                    <span class="status-pill small"><?php echo e($class['status']); ?></span>
+                                    <?php if (!empty($class['finalized_at'])): ?>
+                                        <span class="status-pill small tone-slate"><i class="bi bi-lock-fill"></i> Finalized</span>
+                                    <?php endif; ?>
+                                </div>
                             </div>
                             <div class="class-meta">
                                 <span><i class="bi bi-calendar2-week"></i><?php echo e($class['schedule'] ?: 'No schedule set'); ?></span>
@@ -3213,6 +3856,16 @@ render_dashboard_page([
                                         <?php render_academic_term_options($formData['term']); ?>
                                     </select>
                                 </div>
+                                <div class="field">
+                                    <label for="dean_name" class="form-label">Department dean / supervisor</label>
+                                    <input type="text" class="form-control" id="dean_name" name="dean_name" value="<?php echo e($formData['dean_name']); ?>" maxlength="150" placeholder="e.g. Francis F. Balahadia, DIT" required>
+                                    <small class="text-muted">Signs off on this class's finalized grade sheet ("Checked by").</small>
+                                </div>
+                                <div class="field">
+                                    <label for="department" class="form-label">Department</label>
+                                    <input type="text" class="form-control" id="department" name="department" value="<?php echo e($formData['department']); ?>" maxlength="150" placeholder="e.g. College of Information Technology" required>
+                                    <small class="text-muted">Printed at the top of this class's finalized grade sheet.</small>
+                                </div>
                                 <div class="field field-wide">
                                     <label for="description" class="form-label">Description</label>
                                     <textarea class="form-control" id="description" name="description" rows="4" maxlength="1000" placeholder="Optional class notes for students"><?php echo e($formData['description']); ?></textarea>
@@ -3225,7 +3878,7 @@ render_dashboard_page([
 
                         <div class="modal-footer">
                             <button type="button" class="btn btn-copy" data-bs-dismiss="modal">Cancel</button>
-                            <button type="submit" class="btn btn-edupredict"><i class="bi bi-plus-circle"></i> Create class</button>
+                            <button type="submit" class="btn btn-classaide"><i class="bi bi-plus-circle"></i> Create class</button>
                         </div>
                     </form>
                 </div>

@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared helpers for EDUPREDICT pages.
+ * Shared helpers for ClassAide pages.
  */
 
 function e($value): string

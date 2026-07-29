@@ -96,7 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         } catch (PDOException $e) {
-            error_log('[EDUPREDICT CLASS JOIN ERROR] ' . $e->getMessage());
+            error_log('[CLASSAIDE CLASS JOIN ERROR] ' . $e->getMessage());
             $errors[] = 'Unable to join the class at this time. Please try again later.';
         }
     }
@@ -163,7 +163,7 @@ render_dashboard_page([
                     <label for="class_code" class="form-label">Class code</label>
                     <div class="join-form-row">
                         <input type="text" class="form-control code-input" id="class_code" name="class_code" value="<?php echo e($joinCode); ?>" maxlength="30" placeholder="Enter class code" autocomplete="off" required>
-                        <button type="submit" class="btn btn-edupredict"><i class="bi bi-door-open"></i> Join</button>
+                        <button type="submit" class="btn btn-classaide"><i class="bi bi-door-open"></i> Join</button>
                     </div>
                     <p class="field-note">Your instructor can share either the code or an invite link. Invite links open this page with the code already filled in.</p>
                 </form>
@@ -217,7 +217,7 @@ render_dashboard_page([
                                 </div>
                                 <span class="joined-date">Joined <?php echo e(date('M j, Y', strtotime((string) $class['joined_at']))); ?></span>
                             </div>
-                            <a class="btn btn-edupredict btn-sm mt-2" href="<?php echo e(url_for('pages/student/class-insights.php') . '?class_id=' . (int) $class['id'] . '&tab=grades'); ?>"><i class="bi bi-graph-up"></i> My insights</a>
+                            <a class="btn btn-classaide btn-sm mt-2" href="<?php echo e(url_for('pages/student/class-insights.php') . '?class_id=' . (int) $class['id'] . '&tab=grades'); ?>"><i class="bi bi-graph-up"></i> My insights</a>
                         </article>
                     <?php endforeach; ?>
                 </div>

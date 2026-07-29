@@ -351,7 +351,7 @@ function render_insights_analytics_workspace(PDO $pdo, array $class): void
             </div>
         </div>
         <div class="insights-filter-actions">
-            <button class="btn btn-edupredict" type="submit"><i class="bi bi-funnel"></i> Apply</button>
+            <button class="btn btn-classaide" type="submit"><i class="bi bi-funnel"></i> Apply</button>
             <a class="btn btn-copy" href="<?php echo e($actionUrl); ?>"><i class="bi bi-x-circle"></i> Reset</a>
         </div>
     </form>
@@ -868,7 +868,6 @@ function render_student_class_insights_page(PDO $pdo, array $class, int $student
 
 function render_student_overview_tab(array $bundle, array $weights, array $recommendations, bool $readOnly): void
 {
-    $labels = grading_weight_components();
     ?>
     <section class="content-grid two-columns mt-4">
         <article class="widget-panel">
@@ -877,9 +876,9 @@ function render_student_overview_tab(array $bundle, array $weights, array $recom
                 <table class="table table-sm insights-table">
                     <thead><tr><th>Component</th><th>Weight</th><th>Score</th><th>Completed</th></tr></thead>
                     <tbody>
-                    <?php foreach ($labels as $key => $label): $c = $bundle['components'][$key]; ?>
+                    <?php foreach ($bundle['components'] as $key => $c): ?>
                         <tr>
-                            <td><?php echo e($label); ?></td>
+                            <td><?php echo e($c['label'] ?? ucfirst($key)); ?></td>
                             <td><?php echo e(rtrim(rtrim(number_format($c['weight'], 1), '0'), '.')); ?>%</td>
                             <td><?php echo $c['has_data'] ? insights_num($c['pct'], 1) : '<span class="insights-sub">No data</span>'; ?></td>
                             <td><?php echo insights_num($c['completion'] * 100, 0); ?></td>
@@ -1059,7 +1058,7 @@ function render_student_goal_tab(array $bundle, bool $readOnly, ?float $savedGoa
                             <span class="input-group-text">%</span>
                         </div>
                     </div>
-                    <button class="btn btn-edupredict" type="submit"><i class="bi bi-bookmark-check"></i> Save my target grade</button>
+                    <button class="btn btn-classaide" type="submit"><i class="bi bi-bookmark-check"></i> Save my target grade</button>
                 </form>
             <?php else: ?>
                 <p class="insights-note mb-2">
@@ -1080,7 +1079,7 @@ function render_student_goal_tab(array $bundle, bool $readOnly, ?float $savedGoa
                             <span class="input-group-text">%</span>
                         </div>
                     </div>
-                    <button class="btn btn-edupredict" type="submit"><i class="bi bi-calculator"></i> Analyze</button>
+                    <button class="btn btn-classaide" type="submit"><i class="bi bi-calculator"></i> Analyze</button>
                 </form>
             <?php endif; ?>
 

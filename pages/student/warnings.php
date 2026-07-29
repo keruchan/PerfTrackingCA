@@ -34,7 +34,7 @@ render_dashboard_page([
             <div class="empty-state large mt-4">
                 <i class="bi bi-easel2"></i>
                 <span>Join a class first — warnings appear here once you have grades and attendance.</span>
-                <a class="btn btn-edupredict mt-3" href="<?php echo e(url_for('pages/student/classes.php')); ?>"><i class="bi bi-door-open"></i> Join a class</a>
+                <a class="btn btn-classaide mt-3" href="<?php echo e(url_for('pages/student/classes.php')); ?>"><i class="bi bi-door-open"></i> Join a class</a>
             </div>
             <?php
             return;

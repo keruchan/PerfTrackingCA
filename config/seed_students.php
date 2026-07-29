@@ -2,14 +2,14 @@
 /**
  * ============================================================
  * File     : config/seed_students.php
- * Project  : EDUPREDICT
+ * Project  : ClassAide
  * Purpose  : Development utility to seed sample Filipino
  *            student accounts and enroll them in a target class
  *            (default: "BSIS 3A") for testing attendance,
  *            participation, assessments, analytics and predictions.
  *
  * Usage:
- *   Browser : http://localhost/EDUPREDICT/config/seed_students.php
+ *   Browser : http://localhost/<project-folder>/config/seed_students.php
  *   CLI     : php config/seed_students.php [class_name_fragment] [count]
  *
  * IMPORTANT:
@@ -149,10 +149,10 @@ try {
         }
 
         $emailBase = $slugBase;
-        $email = $emailBase . '@student.edupredict.local';
+        $email = $emailBase . '@student.classaide.local';
         $suffix = 1;
         while (isset($existingEmails[$email])) {
-            $email = $emailBase . $suffix . '@student.edupredict.local';
+            $email = $emailBase . $suffix . '@student.classaide.local';
             $suffix++;
         }
 
@@ -215,7 +215,7 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    error_log('[EDUPREDICT SEED STUDENTS ERROR] ' . $e->getMessage());
+    error_log('[CLASSAIDE SEED STUDENTS ERROR] ' . $e->getMessage());
     $log[] = ['type' => 'danger', 'text' => 'Error: ' . $e->getMessage()];
 }
 
@@ -227,12 +227,12 @@ if ($isCli) {
     exit;
 }
 
-echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>EDUPREDICT Student Seeder</title>';
+echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ClassAide Student Seeder</title>';
 echo '<style>body{font-family:Arial,sans-serif;max-width:900px;margin:32px auto;color:#172033}';
 echo '.ok{color:#047857}.warn{color:#b45309}.danger{color:#b91c1c}.info{color:#1e3a8a}';
 echo 'p{margin:4px 0;font-size:14px}code{background:#f1f5f9;padding:1px 5px;border-radius:4px}</style>';
 echo '</head><body>';
-echo '<h1>EDUPREDICT - Sample Student Seeder</h1>';
+echo '<h1>ClassAide - Sample Student Seeder</h1>';
 foreach ($log as $entry) {
     echo '<p class="' . e($entry['type']) . '">' . e($entry['text']) . '</p>';
 }

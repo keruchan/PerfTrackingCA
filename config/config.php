@@ -2,7 +2,7 @@
 /**
  * ============================================================
  * File     : config/config.php
- * Project  : EDUPREDICT - Academic Performance Monitoring and
+ * Project  : ClassAide - Academic Performance Monitoring and
  *            Prediction System
  * Purpose  : Central configuration file.
  *            - Starts the PHP session for authentication state.
@@ -39,13 +39,32 @@ if (DISPLAY_ERRORS) {
     error_reporting(E_ALL);
 }
 
-// Update this if the project folder is renamed under htdocs.
-define('APP_BASE_PATH', '');
+// Derive the URL base from the actual project folder so renaming the directory
+// to ClassAide does not require a code change.
+$projectRoot = str_replace('\\', '/', dirname(__DIR__));
+$documentRoot = '';
+
+if (!empty($_SERVER['DOCUMENT_ROOT'])) {
+    $resolvedDocumentRoot = realpath((string) $_SERVER['DOCUMENT_ROOT']);
+    $documentRoot = str_replace('\\', '/', (string) ($resolvedDocumentRoot ?: $_SERVER['DOCUMENT_ROOT']));
+}
+
+$documentRoot = rtrim($documentRoot, '/');
+$basePath = '';
+
+if ($documentRoot !== '' && strncmp(strtolower($projectRoot), strtolower($documentRoot), strlen($documentRoot)) === 0) {
+    $basePath = substr($projectRoot, strlen($documentRoot));
+} else {
+    $basePath = '/' . basename($projectRoot);
+}
+
+$basePath = '/' . trim($basePath, '/');
+define('APP_BASE_PATH', $basePath === '/' ? '' : $basePath);
 
 define('DB_HOST', 'localhost');
 define('DB_NAME', 'u763192172_edutrack');
 define('DB_USER', 'u763192172_edutr');
-define('DB_PASS', 'madalingtandaanJL28');
+define('DB_PASS', 'Classaide123');
 define('DB_CHARSET', 'utf8mb4');
 
 $dsn = 'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=' . DB_CHARSET;

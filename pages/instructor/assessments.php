@@ -66,7 +66,7 @@ render_dashboard_page([
             <div class="empty-state large mt-4">
                 <i class="bi bi-journal-text"></i>
                 <span>No assessments yet. Open a class to configure activities, quizzes, and exams.</span>
-                <a class="btn btn-edupredict mt-3" href="<?php echo e(url_for('classes')); ?>"><i class="bi bi-easel2"></i> Go to Classes</a>
+                <a class="btn btn-classaide mt-3" href="<?php echo e(url_for('classes')); ?>"><i class="bi bi-easel2"></i> Go to Classes</a>
             </div>
         <?php else: ?>
             <form method="get" action="<?php echo e(url_for('pages/instructor/assessments.php')); ?>" class="insights-filter-bar mt-4">

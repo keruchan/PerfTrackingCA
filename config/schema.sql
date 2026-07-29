@@ -1,12 +1,12 @@
--- EDUPREDICT foundational schema
+-- ClassAide foundational schema
 -- Run this in phpMyAdmin or MySQL CLI:
 --   SOURCE schema.sql;
 
-CREATE DATABASE IF NOT EXISTS `edupredict_db`
+CREATE DATABASE IF NOT EXISTS `classaide_db`
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
-USE `edupredict_db`;
+USE `classaide_db`;
 
 CREATE TABLE IF NOT EXISTS `user_roles` (
   `id` TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -203,7 +203,7 @@ CREATE TABLE IF NOT EXISTS `settings` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO `settings` (`setting_group`, `setting_key`, `setting_value`, `label`) VALUES
-  ('general', 'app_name', 'EDUPREDICT', 'Application name'),
+  ('general', 'app_name', 'ClassAide', 'Application name'),
   ('general', 'institution_name', 'Your Institution', 'Institution name'),
   ('academic', 'default_term', 'First Semester', 'Default academic term')
 ON DUPLICATE KEY UPDATE

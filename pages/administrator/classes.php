@@ -70,7 +70,7 @@ render_dashboard_page([
                 </div>
             </div>
             <div class="insights-filter-actions">
-                <button class="btn btn-edupredict" type="submit"><i class="bi bi-search"></i> Search</button>
+                <button class="btn btn-classaide" type="submit"><i class="bi bi-search"></i> Search</button>
                 <a class="btn btn-copy" href="<?php echo e(url_for('pages/administrator/classes.php')); ?>"><i class="bi bi-x-circle"></i> Reset</a>
             </div>
         </form>

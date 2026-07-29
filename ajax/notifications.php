@@ -82,6 +82,6 @@ try {
 
     notif_fail('Unknown action.', 400);
 } catch (Throwable $e) {
-    error_log('[EDUPREDICT NOTIFY AJAX ERROR] ' . $e->getMessage());
+    error_log('[CLASSAIDE NOTIFY AJAX ERROR] ' . $e->getMessage());
     notif_fail('Unable to process the request right now.', 500);
 }

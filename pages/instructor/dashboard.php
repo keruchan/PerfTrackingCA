@@ -31,7 +31,7 @@ render_dashboard_page([
             <div class="empty-state large mt-4">
                 <i class="bi bi-easel2"></i>
                 <span>You don't have any active classes yet. Create a class to start tracking performance, attendance, and predictions.</span>
-                <a class="btn btn-edupredict mt-3" href="<?php echo e(url_for('classes')); ?>"><i class="bi bi-plus-circle"></i> Go to Classes</a>
+                <a class="btn btn-classaide mt-3" href="<?php echo e(url_for('classes')); ?>"><i class="bi bi-plus-circle"></i> Go to Classes</a>
             </div>
             <?php
             return;
@@ -90,7 +90,7 @@ render_dashboard_page([
                         <?php endif; ?>
 
                         <div class="dash-class-actions">
-                            <a class="btn btn-edupredict btn-sm" href="<?php echo e(instructor_class_route((int) $c['id'], 'dashboard')); ?>"><i class="bi bi-speedometer2"></i> Insights</a>
+                            <a class="btn btn-classaide btn-sm" href="<?php echo e(instructor_class_route((int) $c['id'], 'dashboard')); ?>"><i class="bi bi-speedometer2"></i> Insights</a>
                             <a class="btn btn-copy btn-sm" href="<?php echo e(instructor_class_route((int) $c['id'], 'predictions')); ?>"><i class="bi bi-stars"></i> Predictions</a>
                         </div>
                     </article>

@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $errors[] = 'Class action is invalid.';
             }
         } catch (PDOException $e) {
-            error_log('[EDUPREDICT ARCHIVED CLASS ERROR] ' . $e->getMessage());
+            error_log('[CLASSAIDE ARCHIVED CLASS ERROR] ' . $e->getMessage());
             $errors[] = 'Unable to update the archived class at this time. Please try again later.';
         }
     }
@@ -171,7 +171,7 @@ render_dashboard_page([
                                     <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
                                     <input type="hidden" name="class_action" value="restore">
                                     <input type="hidden" name="class_id" value="<?php echo e((string) $class['id']); ?>">
-                                    <button class="btn btn-edupredict" type="submit"><i class="bi bi-arrow-counterclockwise"></i> Restore</button>
+                                    <button class="btn btn-classaide" type="submit"><i class="bi bi-arrow-counterclockwise"></i> Restore</button>
                                 </form>
                                 <form method="post" action="<?php echo e(url_for('pages/instructor/archived-classes.php')); ?>" data-confirm-action="Delete this archived class permanently? This cannot be undone.">
                                     <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">

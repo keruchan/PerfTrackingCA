@@ -159,7 +159,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->rollBack();
             }
 
-            error_log('[EDUPREDICT REGISTER ERROR] ' . $e->getMessage());
+            error_log('[CLASSAIDE REGISTER ERROR] ' . $e->getMessage());
 
             if ($e->getCode() === '23000') {
                 $errors[] = 'Username, email, or student number is already registered.';
@@ -177,7 +177,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>EDUPREDICT | Student Registration</title>
+    <title>ClassAide | Student Registration</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -192,7 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="register-intro">
                 <a class="auth-brand dark" href="<?php echo e(url_for('pages/index.html')); ?>">
                     <span><i class="bi bi-bar-chart-steps"></i></span>
-                    EDUPREDICT
+                    ClassAide
                 </a>
                 <p class="section-label">Student access</p>
                 <h1>Create your learner account</h1>
@@ -264,7 +264,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <input type="password" class="form-control" id="confirm_password" name="confirm_password" minlength="8" maxlength="128" autocomplete="new-password" required>
                         </div>
                         <div class="col-12 mt-4">
-                            <button type="submit" class="btn btn-edupredict w-100"><i class="bi bi-person-plus"></i> Submit student registration</button>
+                            <button type="submit" class="btn btn-classaide w-100"><i class="bi bi-person-plus"></i> Submit student registration</button>
                         </div>
                     </div>
                 </form>

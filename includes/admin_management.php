@@ -303,7 +303,7 @@ function admin_create_user(PDO $pdo, array $d): array
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        error_log('[EDUPREDICT ADMIN CREATE USER] ' . $e->getMessage());
+        error_log('[CLASSAIDE ADMIN CREATE USER] ' . $e->getMessage());
         return ['ok' => false, 'errors' => ['Could not create the account. Please try again.']];
     }
 }
@@ -349,7 +349,7 @@ function admin_update_user(PDO $pdo, int $userId, array $d): array
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        error_log('[EDUPREDICT ADMIN UPDATE USER] ' . $e->getMessage());
+        error_log('[CLASSAIDE ADMIN UPDATE USER] ' . $e->getMessage());
         return ['ok' => false, 'errors' => ['Could not update the account.']];
     }
 }
@@ -452,6 +452,31 @@ function get_admin_settings(PDO $pdo): array
         ];
     }
     return $out;
+}
+
+/**
+ * Seeds the app-wide default dean name used to prefill the Create Class form's
+ * (required, per-class) dean/department fields, if it doesn't already exist.
+ * Idempotent (relies on settings.setting_key's existing UNIQUE key) so it's
+ * safe to call on every page load, same as this app's ensure_*_schema()
+ * convention for structural migrations. Also drops the now-unused
+ * `general.dean_title` row from an earlier design where the dean's title was
+ * a second app-wide setting — the department is per-class now (classes.department).
+ */
+function ensure_dean_settings_seed(PDO $pdo): void
+{
+    $stmt = $pdo->prepare(
+        'INSERT IGNORE INTO settings (setting_group, setting_key, setting_value, label)
+         VALUES (:g, :k, :v, :l)'
+    );
+    $stmt->execute([':g' => 'general', ':k' => 'dean_name', ':v' => '', ':l' => 'Default dean name (prefills new classes)']);
+
+    // Keep the label text current even for installs that already had this row from an
+    // earlier version of this feature (label is app-defined, not admin-authored, so it's
+    // safe to refresh; the value itself is never touched here).
+    $pdo->exec("UPDATE settings SET label = 'Default dean name (prefills new classes)' WHERE setting_group = 'general' AND setting_key = 'dean_name'");
+
+    $pdo->exec("DELETE FROM settings WHERE setting_group = 'general' AND setting_key = 'dean_title'");
 }
 
 /** Upserts a set of settings ($values keyed "group.key" => value). */

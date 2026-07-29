@@ -11,6 +11,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/attendance_management.php';      // active_student_ids_for_class
 require_once __DIR__ . '/../includes/participation_management.php';
 require_once __DIR__ . '/../includes/grouping_management.php';
+require_once __DIR__ . '/../includes/class_management.php';           // class_is_finalized
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -52,6 +53,9 @@ try {
         if (!$grouping) {
             grouping_ajax_fail('Grouping not found.', 404);
         }
+        if (class_is_finalized($pdo, $instructorId, (int) $grouping['class_id'])) {
+            grouping_ajax_fail('This class is finalized and can no longer be edited.', 403);
+        }
 
         $allowed = array_fill_keys(active_student_ids_for_class($pdo, (int) $grouping['class_id']), true);
         if (!isset($allowed[$studentId])) {
@@ -72,8 +76,12 @@ try {
 
     if ($action === 'rename_group') {
         $groupId = (int) ($_POST['group_id'] ?? 0);
-        if (!grouping_group_belongs_to_instructor($pdo, $groupId, $instructorId)) {
+        $group = grouping_group_belongs_to_instructor($pdo, $groupId, $instructorId);
+        if (!$group) {
             grouping_ajax_fail('Group not found.', 404);
+        }
+        if (class_is_finalized($pdo, $instructorId, (int) $group['class_id'])) {
+            grouping_ajax_fail('This class is finalized and can no longer be edited.', 403);
         }
         rename_grouping_group($pdo, $groupId, (string) ($_POST['name'] ?? ''));
         echo json_encode(['ok' => true]);
@@ -83,8 +91,12 @@ try {
     if ($action === 'set_leader') {
         $groupId = (int) ($_POST['group_id'] ?? 0);
         $studentId = (int) ($_POST['student_id'] ?? 0);
-        if (!grouping_group_belongs_to_instructor($pdo, $groupId, $instructorId)) {
+        $group = grouping_group_belongs_to_instructor($pdo, $groupId, $instructorId);
+        if (!$group) {
             grouping_ajax_fail('Group not found.', 404);
+        }
+        if (class_is_finalized($pdo, $instructorId, (int) $group['class_id'])) {
+            grouping_ajax_fail('This class is finalized and can no longer be edited.', 403);
         }
         set_group_leader($pdo, $groupId, $studentId);
         echo json_encode(['ok' => true]);
@@ -93,8 +105,12 @@ try {
 
     if ($action === 'rename_grouping') {
         $groupingId = (int) ($_POST['grouping_id'] ?? 0);
-        if (!grouping_belongs_to_instructor($pdo, $groupingId, $instructorId)) {
+        $grouping = grouping_belongs_to_instructor($pdo, $groupingId, $instructorId);
+        if (!$grouping) {
             grouping_ajax_fail('Grouping not found.', 404);
+        }
+        if (class_is_finalized($pdo, $instructorId, (int) $grouping['class_id'])) {
+            grouping_ajax_fail('This class is finalized and can no longer be edited.', 403);
         }
         $name = trim((string) ($_POST['name'] ?? ''));
         if ($name === '') {
@@ -107,6 +123,6 @@ try {
 
     grouping_ajax_fail('Unknown action.', 400);
 } catch (Throwable $e) {
-    error_log('[EDUPREDICT GROUPING AJAX ERROR] ' . $e->getMessage());
+    error_log('[CLASSAIDE GROUPING AJAX ERROR] ' . $e->getMessage());
     grouping_ajax_fail('Unable to save the change right now.', 500);
 }

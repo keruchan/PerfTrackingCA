@@ -60,6 +60,18 @@ function instructor_class_views(): array
             'icon' => 'bi-diagram-3',
             'description' => 'Create and manage reusable student groupings for this class.',
         ],
+        'requirement' => [
+            'label' => 'Requirement Component',
+            'route' => 'class.requirement',
+            'icon' => 'bi-list-check',
+            'description' => 'Track a custom class requirement component for this class.',
+        ],
+        'major-exam' => [
+            'label' => 'Major Exam Category',
+            'route' => 'class.major-exam',
+            'icon' => 'bi-mortarboard',
+            'description' => 'Manage a custom major exam category for this class.',
+        ],
         'dashboard' => [
             'label' => 'Insights Dashboard',
             'route' => 'class.dashboard',
@@ -136,7 +148,7 @@ function instructor_class_label(array $class): string
     return $section !== '' ? $label . ' ' . $section : $label;
 }
 
-function instructor_sidebar_menu(array $classes, ?int $selectedClassId = null): array
+function instructor_sidebar_menu(array $classes, ?int $selectedClassId = null, array $requirementComponents = [], array $majorExamCategories = []): array
 {
     $classItems = [];
     $selectedClassLabel = '';
@@ -190,12 +202,32 @@ function instructor_sidebar_menu(array $classes, ?int $selectedClassId = null): 
             'active_routes' => ['classes.archived'],
             'items' => $classItems,
             'empty_label' => 'No classes yet',
-            'storage_key' => 'edupredict.sidebar.classes',
+            'storage_key' => 'classaide.sidebar.classes',
             'default_expanded' => $selectedClassId !== null,
         ],
     ];
 
     if ($selectedClassId !== null) {
+        $requirementComponentChildren = [];
+        foreach ($requirementComponents as $component) {
+            $requirementComponentChildren[] = [
+                'label' => (string) $component['label'],
+                'href' => instructor_class_route($selectedClassId, 'requirement') . '?component=' . (int) $component['id'],
+                'route' => 'class.requirement',
+                'active' => (bool) ($component['is_active'] ?? false),
+            ];
+        }
+
+        $majorExamCategoryChildren = [];
+        foreach ($majorExamCategories as $category) {
+            $majorExamCategoryChildren[] = [
+                'label' => (string) $category['label'],
+                'href' => instructor_class_route($selectedClassId, 'major-exam') . '?category=' . rawurlencode((string) $category['slug']),
+                'route' => 'class.major-exam',
+                'active' => (bool) ($category['is_active'] ?? false),
+            ];
+        }
+
         $menu[] = [
             'type' => 'section',
             'label' => 'CLASS',
@@ -222,7 +254,7 @@ function instructor_sidebar_menu(array $classes, ?int $selectedClassId = null): 
                     'label' => 'Course Requirements',
                     'icon' => 'bi-list-check',
                     'href' => '#',
-                    'children' => [
+                    'children' => array_merge([
                         [
                             'label' => 'Attendance',
                             'href' => instructor_class_route($selectedClassId, 'attendance'),
@@ -233,7 +265,7 @@ function instructor_sidebar_menu(array $classes, ?int $selectedClassId = null): 
                             'href' => instructor_class_route($selectedClassId, 'participation'),
                             'route' => 'class.participation',
                         ],
-                    ],
+                    ], $requirementComponentChildren),
                 ],
                 [
                     'label' => 'Activities',
@@ -257,7 +289,7 @@ function instructor_sidebar_menu(array $classes, ?int $selectedClassId = null): 
                     'label' => 'Major Exams',
                     'icon' => 'bi-clipboard-data',
                     'href' => '#',
-                    'children' => [
+                    'children' => array_merge([
                         [
                             'label' => 'Midterm',
                             'href' => instructor_class_route($selectedClassId, 'midterm'),
@@ -268,7 +300,7 @@ function instructor_sidebar_menu(array $classes, ?int $selectedClassId = null): 
                             'href' => instructor_class_route($selectedClassId, 'finals'),
                             'route' => 'class.finals',
                         ],
-                    ],
+                    ], $majorExamCategoryChildren),
                 ],
             ],
         ];

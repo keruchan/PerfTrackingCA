@@ -89,13 +89,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     exit;
                 }
 
-                error_log('[EDUPREDICT LOGIN ERROR] Unknown role for user ID ' . (int) $user['id']);
+                error_log('[CLASSAIDE LOGIN ERROR] Unknown role for user ID ' . (int) $user['id']);
                 unset($_SESSION['id'], $_SESSION['username'], $_SESSION['name'], $_SESSION['role']);
                 rotate_csrf_token('csrf_login_token');
                 $errors[] = 'Unable to determine your dashboard. Please contact the administrator.';
             }
         } catch (PDOException $e) {
-            error_log('[EDUPREDICT LOGIN ERROR] ' . $e->getMessage());
+            error_log('[CLASSAIDE LOGIN ERROR] ' . $e->getMessage());
             $errors[] = 'Unable to sign in at this time. Please try again later.';
         }
     }
@@ -108,7 +108,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>EDUPREDICT | Login</title>
+    <title>ClassAide | Login</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -123,7 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="auth-side">
                 <a class="auth-brand" href="<?php echo e(url_for('pages/index.html')); ?>">
                     <span><i class="bi bi-bar-chart-steps"></i></span>
-                    EDUPREDICT
+                    ClassAide
                 </a>
                 <div>
                     <p class="section-label">Secure academic access</p>
@@ -161,7 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <input type="password" class="form-control" id="password" name="password" autocomplete="current-password" required>
                     </div>
 
-                    <button type="submit" class="btn btn-edupredict w-100"><i class="bi bi-box-arrow-in-right"></i> Login</button>
+                    <button type="submit" class="btn btn-classaide w-100"><i class="bi bi-box-arrow-in-right"></i> Login</button>
                 </form>
 
                 <p class="switch-link">Need a student account? <a href="register.php">Register here</a></p>

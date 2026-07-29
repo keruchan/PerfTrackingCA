@@ -55,7 +55,7 @@ function create_notification(PDO $pdo, int $userId, string $type, string $title,
         ]);
         return (int) $pdo->lastInsertId();
     } catch (Throwable $e) {
-        error_log('[EDUPREDICT NOTIFY ERROR] ' . $e->getMessage());
+        error_log('[CLASSAIDE NOTIFY ERROR] ' . $e->getMessage());
         return 0;
     }
 }

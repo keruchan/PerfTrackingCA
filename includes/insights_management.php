@@ -13,16 +13,23 @@
  */
 
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/class_management.php';
 require_once __DIR__ . '/attendance_management.php';
 require_once __DIR__ . '/participation_management.php';
 require_once __DIR__ . '/assessment_management.php';
 require_once __DIR__ . '/grouping_management.php';
+require_once __DIR__ . '/requirement_component_management.php';
 
 /* ------------------------------------------------------------------ *
  * Grading weights (persisted; feed the whole prediction engine)
  * ------------------------------------------------------------------ */
 
-/** component key => human label. Order defines display order everywhere. */
+/**
+ * Built-in leaf component key => human label, for the 6 permanent components
+ * every class has. Order defines display order everywhere. Instructor-added
+ * custom components (under Requirements or Major Exams) are NOT included here —
+ * use grading_weight_components_for_class() for the full per-class leaf set.
+ */
 function grading_weight_components(): array
 {
     return [
@@ -39,10 +46,12 @@ function grading_weight_components(): array
 function grading_weight_defaults(): array
 {
     return [
+        'requirements' => 20.0,
         'attendance' => 5.0,
         'participation' => 15.0,
         'activities' => 20.0,
         'quizzes' => 20.0,
+        'major_exams' => 40.0,
         'midterm' => 20.0,
         'finals' => 20.0,
         'passing_grade' => 75.0,
@@ -59,27 +68,18 @@ function attendance_warning_absence_threshold(): int
     return 2;
 }
 
-/** Maps a grade component to its assessment `type` (attendance/participation have none). */
-function insights_component_assessment_type(string $component): ?string
-{
-    return [
-        'activities' => 'activity',
-        'quizzes' => 'quiz',
-        'midterm' => 'midterm',
-        'finals' => 'finals',
-    ][$component] ?? null;
-}
-
 function ensure_insights_schema(PDO $pdo): void
 {
     $pdo->exec(
         'CREATE TABLE IF NOT EXISTS class_grading_weights (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT,
             class_id INT UNSIGNED NOT NULL,
+            requirements_weight DECIMAL(5,2) NOT NULL DEFAULT 20,
             attendance_weight DECIMAL(5,2) NOT NULL DEFAULT 5,
             participation_weight DECIMAL(5,2) NOT NULL DEFAULT 15,
             activities_weight DECIMAL(5,2) NOT NULL DEFAULT 20,
             quizzes_weight DECIMAL(5,2) NOT NULL DEFAULT 20,
+            major_exams_weight DECIMAL(5,2) NOT NULL DEFAULT 40,
             midterm_weight DECIMAL(5,2) NOT NULL DEFAULT 20,
             finals_weight DECIMAL(5,2) NOT NULL DEFAULT 20,
             passing_grade DECIMAL(5,2) NOT NULL DEFAULT 75,
@@ -90,6 +90,14 @@ function ensure_insights_schema(PDO $pdo): void
             CONSTRAINT fk_class_grading_weights_class_id FOREIGN KEY (class_id) REFERENCES classes (id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
+    // Migration for databases created before these parent-cap columns existed.
+    $pdo->exec('ALTER TABLE class_grading_weights ADD COLUMN IF NOT EXISTS requirements_weight DECIMAL(5,2) NOT NULL DEFAULT 20 AFTER class_id');
+    $pdo->exec('ALTER TABLE class_grading_weights ADD COLUMN IF NOT EXISTS major_exams_weight DECIMAL(5,2) NOT NULL DEFAULT 40 AFTER quizzes_weight');
+
+    // The grading structure this file manages now includes instructor-defined
+    // custom Class Requirement components — ensure that table exists too, rather
+    // than requiring every page that touches grading weights to also remember it.
+    ensure_requirement_component_schema($pdo);
 
     // A student's own saved target grade for a class. Set/persisted by the student;
     // the instructor's Goal Analysis input is temporary (session-only) and never
@@ -130,68 +138,219 @@ function save_student_goal(PDO $pdo, int $classId, int $studentId, float $target
 }
 
 /**
- * Persisted weights for a class, or the shared defaults. Always returns the
- * six component weights + `passing_grade` + a derived `total`.
+ * Raw persisted parent + built-in-leaf weights for a class, or the shared
+ * defaults — 8 weight fields (4 parents: requirements/activities/quizzes/
+ * major_exams, 4 built-in leaves: attendance/participation/midterm/finals) +
+ * `passing_grade`. This is the low-level DB read; most callers want
+ * get_class_grading_leaves() (adds custom components) or get_class_grading_weights()
+ * (the flat per-leaf view every prediction-engine call site reads).
  */
-function get_class_grading_weights(PDO $pdo, int $classId): array
+function get_class_grading_weights_row(PDO $pdo, int $classId): array
 {
     $stmt = $pdo->prepare(
-        'SELECT attendance_weight, participation_weight, activities_weight,
-                quizzes_weight, midterm_weight, finals_weight, passing_grade
+        'SELECT requirements_weight, attendance_weight, participation_weight,
+                activities_weight, quizzes_weight, major_exams_weight,
+                midterm_weight, finals_weight, passing_grade
          FROM class_grading_weights WHERE class_id = :class_id LIMIT 1'
     );
     $stmt->execute([':class_id' => $classId]);
     $row = $stmt->fetch();
 
     if (!$row) {
-        $weights = grading_weight_defaults();
-    } else {
-        $weights = [
-            'attendance' => (float) $row['attendance_weight'],
-            'participation' => (float) $row['participation_weight'],
-            'activities' => (float) $row['activities_weight'],
-            'quizzes' => (float) $row['quizzes_weight'],
-            'midterm' => (float) $row['midterm_weight'],
-            'finals' => (float) $row['finals_weight'],
-            'passing_grade' => (float) $row['passing_grade'],
+        return grading_weight_defaults();
+    }
+
+    return [
+        'requirements' => (float) $row['requirements_weight'],
+        'attendance' => (float) $row['attendance_weight'],
+        'participation' => (float) $row['participation_weight'],
+        'activities' => (float) $row['activities_weight'],
+        'quizzes' => (float) $row['quizzes_weight'],
+        'major_exams' => (float) $row['major_exams_weight'],
+        'midterm' => (float) $row['midterm_weight'],
+        'finals' => (float) $row['finals_weight'],
+        'passing_grade' => (float) $row['passing_grade'],
+    ];
+}
+
+/**
+ * Flat per-leaf weight map the prediction engine iterates over: every built-in
+ * leaf (attendance/participation/activities/quizzes/midterm/finals) plus every
+ * instructor-added custom component (keyed `req_<id>` / `exam_<id>`), each
+ * carrying enough metadata to know HOW to compute it (`kind`: attendance |
+ * meeting_component | assessment_type) and which parent (requirements/
+ * activities/quizzes/major_exams) it counts against for the sub-cap validation.
+ */
+function get_class_grading_leaves(PDO $pdo, int $classId): array
+{
+    $row = get_class_grading_weights_row($pdo, $classId);
+
+    $leaves = [
+        'attendance' => [
+            'label' => 'Attendance', 'weight' => $row['attendance'], 'kind' => 'attendance',
+            'parent' => 'requirements', 'deletable' => false,
+        ],
+        'participation' => [
+            'label' => 'Participation', 'weight' => $row['participation'], 'kind' => 'meeting_component',
+            'score_source' => 'participation', 'parent' => 'requirements', 'deletable' => false,
+        ],
+    ];
+    foreach (get_class_requirement_components($pdo, $classId) as $c) {
+        $leaves['req_' . (int) $c['id']] = [
+            'label' => (string) $c['label'], 'weight' => (float) $c['weight'], 'kind' => 'meeting_component',
+            'score_source' => 'requirement', 'component_id' => (int) $c['id'], 'max_score' => (float) $c['max_score'],
+            'parent' => 'requirements', 'deletable' => true, 'slug' => (string) $c['slug'],
         ];
     }
 
-    $weights['total'] = 0.0;
-    foreach (grading_weight_components() as $key => $label) {
-        $weights['total'] += $weights[$key];
+    $leaves['activities'] = [
+        'label' => 'Activities', 'weight' => $row['activities'], 'kind' => 'assessment_type',
+        'assessment_type' => 'activity', 'parent' => 'activities', 'deletable' => false,
+    ];
+    $leaves['quizzes'] = [
+        'label' => 'Quizzes', 'weight' => $row['quizzes'], 'kind' => 'assessment_type',
+        'assessment_type' => 'quiz', 'parent' => 'quizzes', 'deletable' => false,
+    ];
+    $leaves['midterm'] = [
+        'label' => 'Midterm', 'weight' => $row['midterm'], 'kind' => 'assessment_type',
+        'assessment_type' => 'midterm', 'parent' => 'major_exams', 'deletable' => false,
+    ];
+    $leaves['finals'] = [
+        'label' => 'Finals', 'weight' => $row['finals'], 'kind' => 'assessment_type',
+        'assessment_type' => 'finals', 'parent' => 'major_exams', 'deletable' => false,
+    ];
+    foreach (get_class_major_exam_categories($pdo, $classId) as $c) {
+        $leaves['exam_' . (int) $c['id']] = [
+            'label' => (string) $c['label'], 'weight' => (float) $c['weight'], 'kind' => 'assessment_type',
+            'assessment_type' => (string) $c['slug'], 'parent' => 'major_exams', 'deletable' => true,
+            'category_id' => (int) $c['id'], 'slug' => (string) $c['slug'],
+        ];
     }
+
+    return $leaves;
+}
+
+/** key => label for every leaf (built-in + custom) in a class — the dynamic replacement for grading_weight_components(). */
+function grading_weight_components_for_class(PDO $pdo, int $classId, ?array $leaves = null): array
+{
+    $leaves = $leaves ?? get_class_grading_leaves($pdo, $classId);
+    $labels = [];
+    foreach ($leaves as $key => $leaf) {
+        $labels[$key] = $leaf['label'];
+    }
+    return $labels;
+}
+
+/**
+ * The full nested tree for the Grading Settings page: 4 top-level categories
+ * (Class Requirements, Activities, Quizzes, Major Exams) each with their own
+ * weight; Requirements and Major Exams additionally list their children
+ * (built-in + custom, in leaf order) so the UI can render/validate the tree
+ * without re-deriving it from get_class_grading_leaves() itself.
+ */
+function get_class_grading_structure(PDO $pdo, int $classId): array
+{
+    $row = get_class_grading_weights_row($pdo, $classId);
+    $leaves = get_class_grading_leaves($pdo, $classId);
+
+    $childrenOf = static function (string $parent) use ($leaves): array {
+        $out = [];
+        foreach ($leaves as $key => $leaf) {
+            if ($leaf['parent'] === $parent) {
+                $out[$key] = $leaf;
+            }
+        }
+        return $out;
+    };
+
+    return [
+        'requirements' => ['label' => 'Class Requirements', 'weight' => $row['requirements'], 'children' => $childrenOf('requirements')],
+        'activities' => ['label' => 'Activities', 'weight' => $row['activities'], 'leaf_key' => 'activities'],
+        'quizzes' => ['label' => 'Quizzes', 'weight' => $row['quizzes'], 'leaf_key' => 'quizzes'],
+        'major_exams' => ['label' => 'Major Exams', 'weight' => $row['major_exams'], 'children' => $childrenOf('major_exams')],
+        'passing_grade' => $row['passing_grade'],
+    ];
+}
+
+/**
+ * Flat weight view every prediction-engine call site reads via $weights[$key]:
+ * every leaf's weight (built-in + custom) plus `passing_grade` and a `total`
+ * (sum of the 4 top-level parents — the number that must equal 100).
+ */
+function get_class_grading_weights(PDO $pdo, int $classId): array
+{
+    $row = get_class_grading_weights_row($pdo, $classId);
+    $leaves = get_class_grading_leaves($pdo, $classId);
+
+    $weights = [];
+    foreach ($leaves as $key => $leaf) {
+        $weights[$key] = $leaf['weight'];
+    }
+    $weights['passing_grade'] = $row['passing_grade'];
+    $weights['total'] = $row['requirements'] + $row['activities'] + $row['quizzes'] + $row['major_exams'];
 
     return $weights;
 }
 
 /**
- * Validates a posted weights array. Returns [cleaned floats, field-keyed errors].
- * Six weights each 0-100 summing to exactly 100; passing_grade 1-100.
+ * Validates the full grading-weights form: the 4 top-level parent weights plus
+ * every leaf weight (built-in + custom, supplied via $leaves so newly-added
+ * custom rows are validated the same way). Returns [clean, errors] where
+ * clean = ['requirements'=>.., 'activities'=>.., 'quizzes'=>.., 'major_exams'=>..,
+ * 'passing_grade'=>.., 'leaves'=>[leafKey=>float, ...]].
+ *
+ * Rules: the 4 parents must sum to exactly 100 (matches the app's existing
+ * "exact 100" convention); each parent's children may not EXCEED that parent's
+ * weight (instructor's explicit wording — not required to equal it).
  */
-function validate_grading_weights(array $source): array
+function validate_grading_weights(array $source, array $leaves): array
 {
     $errors = [];
-    $clean = [];
-    $sum = 0.0;
+    $clean = ['leaves' => []];
 
-    foreach (grading_weight_components() as $key => $label) {
+    $parents = ['requirements' => 'Class Requirements', 'activities' => 'Activities', 'quizzes' => 'Quizzes', 'major_exams' => 'Major Exams'];
+    $topSum = 0.0;
+    foreach ($parents as $key => $label) {
         $raw = trim((string) ($source[$key . '_weight'] ?? ''));
-        if ($raw === '' || !is_numeric($raw)) {
-            $errors[$key] = $label . ' weight is required.';
+        if ($raw === '' || !is_numeric($raw) || (float) $raw < 0 || (float) $raw > 100) {
+            $errors[$key] = $label . ' weight must be a number between 0 and 100.';
             $clean[$key] = 0.0;
+        } else {
+            $clean[$key] = (float) $raw;
+        }
+        $topSum += $clean[$key];
+    }
+    if (empty($errors) && round($topSum, 2) !== 100.0) {
+        $errors['total'] = 'Class Requirements + Activities + Quizzes + Major Exams must total exactly 100% (currently ' . rtrim(rtrim(number_format($topSum, 2), '0'), '.') . '%).';
+    }
+
+    $reqSum = 0.0;
+    $examSum = 0.0;
+    foreach ($leaves as $key => $leaf) {
+        $raw = trim((string) ($source[$key . '_weight'] ?? ''));
+        if ($raw === '' || !is_numeric($raw) || (float) $raw < 0 || (float) $raw > 100) {
+            $errors[$key] = $leaf['label'] . ' weight must be a number between 0 and 100.';
+            $clean['leaves'][$key] = 0.0;
             continue;
         }
         $val = (float) $raw;
-        if ($val < 0 || $val > 100) {
-            $errors[$key] = $label . ' weight must be between 0 and 100.';
+        $clean['leaves'][$key] = $val;
+        if ($leaf['parent'] === 'requirements') {
+            $reqSum += $val;
+        } elseif ($leaf['parent'] === 'major_exams') {
+            $examSum += $val;
         }
-        $clean[$key] = $val;
-        $sum += $val;
     }
 
-    if (empty($errors) && round($sum, 2) !== 100.0) {
-        $errors['total'] = 'Component weights must total exactly 100% (currently ' . rtrim(rtrim(number_format($sum, 2), '0'), '.') . '%).';
+    if (!isset($errors['requirements']) && round($reqSum, 2) > $clean['requirements'] + 0.005) {
+        $errors['requirements_children'] = 'Attendance, Participation, and any custom requirements together ('
+            . rtrim(rtrim(number_format($reqSum, 2), '0'), '.') . '%) exceed the Class Requirements weight ('
+            . rtrim(rtrim(number_format($clean['requirements'], 2), '0'), '.') . '%).';
+    }
+    if (!isset($errors['major_exams']) && round($examSum, 2) > $clean['major_exams'] + 0.005) {
+        $errors['major_exams_children'] = 'Midterm, Finals, and any custom major exams together ('
+            . rtrim(rtrim(number_format($examSum, 2), '0'), '.') . '%) exceed the Major Exams weight ('
+            . rtrim(rtrim(number_format($clean['major_exams'], 2), '0'), '.') . '%).';
     }
 
     $pass = trim((string) ($source['passing_grade'] ?? ''));
@@ -205,31 +364,346 @@ function validate_grading_weights(array $source): array
     return [$clean, $errors];
 }
 
-function save_class_grading_weights(PDO $pdo, int $classId, array $weights): void
+/**
+ * Persists the 4 parent weights + 4 built-in leaf weights + passing grade to
+ * class_grading_weights, and each custom leaf's weight to its own catalog row
+ * (class_requirement_components / class_major_exam_categories). $clean is
+ * validate_grading_weights()'s clean output.
+ */
+function save_class_grading_weights(PDO $pdo, int $classId, array $clean): void
 {
+    $leaves = $clean['leaves'] ?? [];
+
     $stmt = $pdo->prepare(
         'INSERT INTO class_grading_weights
-            (class_id, attendance_weight, participation_weight, activities_weight, quizzes_weight, midterm_weight, finals_weight, passing_grade)
-         VALUES (:class_id, :attendance, :participation, :activities, :quizzes, :midterm, :finals, :passing)
+            (class_id, requirements_weight, attendance_weight, participation_weight,
+             activities_weight, quizzes_weight, major_exams_weight, midterm_weight, finals_weight, passing_grade)
+         VALUES (:class_id, :requirements, :attendance, :participation, :activities, :quizzes, :major_exams, :midterm, :finals, :passing)
          ON DUPLICATE KEY UPDATE
+            requirements_weight = VALUES(requirements_weight),
             attendance_weight = VALUES(attendance_weight),
             participation_weight = VALUES(participation_weight),
             activities_weight = VALUES(activities_weight),
             quizzes_weight = VALUES(quizzes_weight),
+            major_exams_weight = VALUES(major_exams_weight),
             midterm_weight = VALUES(midterm_weight),
             finals_weight = VALUES(finals_weight),
             passing_grade = VALUES(passing_grade)'
     );
     $stmt->execute([
         ':class_id' => $classId,
-        ':attendance' => $weights['attendance'],
-        ':participation' => $weights['participation'],
-        ':activities' => $weights['activities'],
-        ':quizzes' => $weights['quizzes'],
-        ':midterm' => $weights['midterm'],
-        ':finals' => $weights['finals'],
-        ':passing' => $weights['passing_grade'],
+        ':requirements' => $clean['requirements'],
+        ':attendance' => $leaves['attendance'] ?? 5.0,
+        ':participation' => $leaves['participation'] ?? 15.0,
+        ':activities' => $clean['activities'],
+        ':quizzes' => $clean['quizzes'],
+        ':major_exams' => $clean['major_exams'],
+        ':midterm' => $leaves['midterm'] ?? 20.0,
+        ':finals' => $leaves['finals'] ?? 20.0,
+        ':passing' => $clean['passing_grade'],
     ]);
+
+    $updateReq = $pdo->prepare('UPDATE class_requirement_components SET weight = :w WHERE id = :id AND class_id = :c');
+    $updateExam = $pdo->prepare('UPDATE class_major_exam_categories SET weight = :w WHERE id = :id AND class_id = :c');
+    foreach ($leaves as $key => $weight) {
+        if (strpos($key, 'req_') === 0) {
+            $updateReq->execute([':w' => $weight, ':id' => (int) substr($key, 4), ':c' => $classId]);
+        } elseif (strpos($key, 'exam_') === 0) {
+            $updateExam->execute([':w' => $weight, ':id' => (int) substr($key, 5), ':c' => $classId]);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Instructor-scoped grading (Grading Settings applies to every class an
+ * instructor owns — no per-class picker). Weights and custom-category
+ * definitions are still stored per class (class_id FK, untouched engine),
+ * but every write here fans out to every class, and custom leaves are
+ * matched across classes by slug (each class's row has its own id).
+ * ------------------------------------------------------------------ */
+
+/**
+ * The class whose current weights/custom-categories are treated as the
+ * instructor's canonical Grading Settings (oldest class, deterministic).
+ * $allClasses is get_all_instructor_classes()'s result, reused by the caller
+ * to avoid a second query; pass an already-filtered list to exclude a
+ * just-created class when seeding it.
+ */
+function get_instructor_grading_source_class_id(array $allClasses): ?int
+{
+    return isset($allClasses[0]) ? (int) $allClasses[0]['id'] : null;
+}
+
+/**
+ * Applies one set of weights to every one of the instructor's classes.
+ * Built-in leaves (attendance/participation/midterm/finals) share the same
+ * key in every class, so they copy straight across. Custom leaves are
+ * matched by slug: $sourceLeaves (from the canonical class) maps each
+ * source leaf key to its slug, and for every other class we look up that
+ * slug's own leaf key before writing its weight — classes never share a
+ * custom component/category's row id, only its slug.
+ */
+function apply_grading_weights_to_all_classes(PDO $pdo, array $classIds, array $clean, array $sourceLeaves): void
+{
+    $slugBySourceKey = [];
+    foreach ($sourceLeaves as $key => $leaf) {
+        if (!empty($leaf['deletable']) && isset($leaf['slug'])) {
+            $slugBySourceKey[$key] = (string) $leaf['slug'];
+        }
+    }
+
+    foreach ($classIds as $classId) {
+        $classId = (int) $classId;
+        $classLeaves = get_class_grading_leaves($pdo, $classId);
+        $classClean = $clean;
+        $classClean['leaves'] = [];
+
+        foreach ($classLeaves as $key => $leaf) {
+            if (!empty($leaf['deletable']) && isset($leaf['slug'])) {
+                $sourceKey = array_search((string) $leaf['slug'], $slugBySourceKey, true);
+                if ($sourceKey !== false && isset($clean['leaves'][$sourceKey])) {
+                    $classClean['leaves'][$key] = $clean['leaves'][$sourceKey];
+                }
+                continue;
+            }
+            if (isset($clean['leaves'][$key])) {
+                $classClean['leaves'][$key] = $clean['leaves'][$key];
+            }
+        }
+
+        save_class_grading_weights($pdo, $classId, $classClean);
+    }
+}
+
+/** Creates a custom Requirement component with the same label/max score in every class. */
+function create_requirement_component_for_all_classes(PDO $pdo, array $classIds, string $label, float $maxScore): void
+{
+    foreach ($classIds as $classId) {
+        create_requirement_component($pdo, (int) $classId, $label, 0.0, $maxScore);
+    }
+}
+
+/** Creates a custom Major Exam category with the same label in every class. */
+function create_major_exam_category_for_all_classes(PDO $pdo, array $classIds, string $label): void
+{
+    foreach ($classIds as $classId) {
+        create_major_exam_category($pdo, (int) $classId, $label, 0.0);
+    }
+}
+
+/** Deletes the Requirement component matching $slug from every class that has one. Returns how many classes had it. */
+function delete_requirement_component_by_slug_everywhere(PDO $pdo, array $classIds, string $slug): int
+{
+    $stmt = $pdo->prepare('SELECT id FROM class_requirement_components WHERE class_id = :c AND slug = :s LIMIT 1');
+    $affected = 0;
+
+    foreach ($classIds as $classId) {
+        $classId = (int) $classId;
+        $stmt->execute([':c' => $classId, ':s' => $slug]);
+        $id = $stmt->fetchColumn();
+        if ($id !== false && delete_requirement_component($pdo, $classId, (int) $id)) {
+            $affected++;
+        }
+    }
+
+    return $affected;
+}
+
+/** Deletes the Major Exam category matching $slug from every class that has one. Returns how many classes had it. */
+function delete_major_exam_category_by_slug_everywhere(PDO $pdo, array $classIds, string $slug): int
+{
+    $stmt = $pdo->prepare('SELECT id FROM class_major_exam_categories WHERE class_id = :c AND slug = :s LIMIT 1');
+    $affected = 0;
+
+    foreach ($classIds as $classId) {
+        $classId = (int) $classId;
+        $stmt->execute([':c' => $classId, ':s' => $slug]);
+        $id = $stmt->fetchColumn();
+        if ($id !== false && delete_major_exam_category($pdo, $classId, (int) $id)) {
+            $affected++;
+        }
+    }
+
+    return $affected;
+}
+
+/** Total recorded scores for a Requirement component across every class that has it (delete-confirm messaging). */
+function requirement_component_total_score_count_by_slug(PDO $pdo, array $classIds, string $slug): int
+{
+    $stmt = $pdo->prepare('SELECT id FROM class_requirement_components WHERE class_id = :c AND slug = :s LIMIT 1');
+    $total = 0;
+
+    foreach ($classIds as $classId) {
+        $stmt->execute([':c' => (int) $classId, ':s' => $slug]);
+        $id = $stmt->fetchColumn();
+        if ($id !== false) {
+            $total += requirement_component_score_count($pdo, (int) $id);
+        }
+    }
+
+    return $total;
+}
+
+/** Total recorded scores for a Major Exam category across every class that has it (delete-confirm messaging). */
+function major_exam_category_total_score_count_by_slug(PDO $pdo, array $classIds, string $slug): int
+{
+    $stmt = $pdo->prepare('SELECT id FROM class_major_exam_categories WHERE class_id = :c AND slug = :s LIMIT 1');
+    $total = 0;
+
+    foreach ($classIds as $classId) {
+        $stmt->execute([':c' => (int) $classId, ':s' => $slug]);
+        $id = $stmt->fetchColumn();
+        if ($id !== false) {
+            $total += major_exam_category_score_count($pdo, (int) $id);
+        }
+    }
+
+    return $total;
+}
+
+/**
+ * Seeds a brand-new class's grading weights and custom categories from the
+ * instructor's existing canonical settings, so a new class starts matching
+ * every other class instead of the hardcoded grading_weight_defaults().
+ * $sourceClassId is null for an instructor's very first class ever — the
+ * new class simply has no class_grading_weights row yet and falls back to
+ * grading_weight_defaults() until Grading Settings is first saved.
+ */
+function seed_new_class_grading_config(PDO $pdo, int $newClassId, ?int $sourceClassId): void
+{
+    if ($sourceClassId === null) {
+        return;
+    }
+
+    $sourceRow = get_class_grading_weights_row($pdo, $sourceClassId);
+    $sourceLeaves = get_class_grading_leaves($pdo, $sourceClassId);
+
+    save_class_grading_weights($pdo, $newClassId, [
+        'requirements' => $sourceRow['requirements'],
+        'activities' => $sourceRow['activities'],
+        'quizzes' => $sourceRow['quizzes'],
+        'major_exams' => $sourceRow['major_exams'],
+        'passing_grade' => $sourceRow['passing_grade'],
+        'leaves' => [
+            'attendance' => $sourceRow['attendance'],
+            'participation' => $sourceRow['participation'],
+            'midterm' => $sourceRow['midterm'],
+            'finals' => $sourceRow['finals'],
+        ],
+    ]);
+
+    foreach ($sourceLeaves as $leaf) {
+        if (empty($leaf['deletable'])) {
+            continue;
+        }
+        if (isset($leaf['component_id'])) {
+            create_requirement_component($pdo, $newClassId, (string) $leaf['label'], (float) $leaf['weight'], (float) $leaf['max_score']);
+        } elseif (isset($leaf['category_id'])) {
+            create_major_exam_category($pdo, $newClassId, (string) $leaf['label'], (float) $leaf['weight']);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Class finalization & grade sheet
+ * ------------------------------------------------------------------ */
+
+/**
+ * Whether a class is ready to finalize: every grading leaf with a nonzero
+ * weight should have complete data for every enrolled student. Reuses each
+ * student's already-computed per-leaf `completion` fraction (0-1) from
+ * get_all_student_metrics() rather than issuing new counting queries — no
+ * separate SQL needed for attendance/participation/custom-requirement/
+ * assessment-item completeness, they're all already unified there.
+ *
+ * This is informational only (per the "warn, don't hard-block" decision) —
+ * finalize_instructor_class() does not consult it; callers surface the
+ * result as a warning the instructor can finalize past.
+ */
+function get_class_finalization_readiness(PDO $pdo, int $classId): array
+{
+    $leaves = get_class_grading_leaves($pdo, $classId);
+    $metrics = get_all_student_metrics($pdo, $classId);
+    $totalStudents = count($metrics);
+    $issues = [];
+
+    foreach ($leaves as $key => $leaf) {
+        if ((float) $leaf['weight'] <= 0.0 || $totalStudents === 0) {
+            continue;
+        }
+
+        $incomplete = 0;
+        foreach ($metrics as $bundle) {
+            $completion = (float) ($bundle['components'][$key]['completion'] ?? 1.0);
+            if ($completion < 0.999) {
+                $incomplete++;
+            }
+        }
+
+        if ($incomplete > 0) {
+            $issues[] = [
+                'label' => (string) $leaf['label'],
+                'incomplete_count' => $incomplete,
+                'total' => $totalStudents,
+            ];
+        }
+    }
+
+    return [
+        'is_ready' => empty($issues),
+        'issues' => $issues,
+    ];
+}
+
+/**
+ * Standard Philippine college percentage -> 1.00-5.00 GPA-style grade,
+ * ordered high-to-low breakpoints. Returns null when there's nothing to
+ * convert (no grade data at all).
+ */
+function percent_to_gpa(?float $percent): ?float
+{
+    if ($percent === null) {
+        return null;
+    }
+
+    $table = [
+        [99.0, 1.00], [96.0, 1.25], [93.0, 1.50], [90.0, 1.75], [87.0, 2.00],
+        [84.0, 2.25], [81.0, 2.50], [78.0, 2.75], [75.0, 3.00],
+    ];
+
+    foreach ($table as [$min, $grade]) {
+        if ($percent >= $min) {
+            return $grade;
+        }
+    }
+
+    return 5.00;
+}
+
+/** Verbal rating band matching percent_to_gpa()'s table. Returns '' when there's no grade data. */
+function percent_to_verbal_rating(?float $percent): string
+{
+    if ($percent === null) {
+        return '';
+    }
+
+    if ($percent >= 97.0) {
+        return 'Excellent';
+    }
+    if ($percent >= 90.0) {
+        return 'Very Satisfactory';
+    }
+    if ($percent >= 84.0) {
+        return 'Satisfactory';
+    }
+    if ($percent >= 78.0) {
+        return 'Fairly Satisfactory';
+    }
+    if ($percent >= 75.0) {
+        return 'Passed';
+    }
+
+    return 'Failed';
 }
 
 /* ------------------------------------------------------------------ *
@@ -247,10 +721,24 @@ function build_class_insights_dataset(PDO $pdo, int $classId): array
     $attMatrix = get_class_attendance_matrix($pdo, $classId);         // [sid][mid] = status
     $partMatrix = get_class_participation_matrix($pdo, $classId);     // [sid][mid] = ['score','remarks']
     $partMax = (float) participation_max_score();
-    $settings = get_assessment_settings($pdo, $classId);             // ['activity'=>?int, ...]
+    $settings = get_assessment_settings($pdo, $classId);             // ['activity'=>?int, ..., <custom slug>=>?int]
 
+    $requirementComponents = get_class_requirement_components($pdo, $classId);
+    $majorExamCategories = get_class_major_exam_categories($pdo, $classId);
+
+    // One matrix per custom requirement component, same shape as part_matrix.
+    $reqMatrices = [];
+    foreach ($requirementComponents as $c) {
+        $reqMatrices[(int) $c['id']] = get_class_requirement_matrix($pdo, $classId, (int) $c['id']);
+    }
+
+    // Assessment items per type: the 4 built-ins plus this class's custom major exam slugs.
     $itemsByType = [];
-    foreach (array_keys(assessment_types()) as $type) {
+    $allTypes = array_keys(assessment_types());
+    foreach ($majorExamCategories as $c) {
+        $allTypes[] = (string) $c['slug'];
+    }
+    foreach ($allTypes as $type) {
         $itemsByType[$type] = get_assessment_items($pdo, $classId, $type);
     }
 
@@ -276,6 +764,9 @@ function build_class_insights_dataset(PDO $pdo, int $classId): array
         'settings' => $settings,
         'items_by_type' => $itemsByType,
         'scores_by_item' => $scoresByItem,
+        'requirement_components' => $requirementComponents,
+        'major_exam_categories' => $majorExamCategories,
+        'req_matrices' => $reqMatrices,
     ];
 }
 
@@ -300,9 +791,10 @@ function insights_gradeable_items(array $items): array
  * dataset (pass one in to avoid re-querying across dashboard/analytics).
  * Returns [studentId => bundle]; see compute_student_bundle() for the shape.
  */
-function get_all_student_metrics(PDO $pdo, int $classId, ?array $dataset = null, ?array $weights = null): array
+function get_all_student_metrics(PDO $pdo, int $classId, ?array $dataset = null, ?array $weights = null, ?array $leaves = null): array
 {
     $dataset = $dataset ?? build_class_insights_dataset($pdo, $classId);
+    $leaves = $leaves ?? get_class_grading_leaves($pdo, $classId);
     $weights = $weights ?? get_class_grading_weights($pdo, $classId);
     $today = date('Y-m-d');
 
@@ -315,22 +807,38 @@ function get_all_student_metrics(PDO $pdo, int $classId, ?array $dataset = null,
             $takenRegular++;
         }
     }
+
+    // Session counts (how many meetings have ANY record) for participation + every
+    // custom requirement component, used as each meeting_component leaf's completion denominator.
+    $meetingComponentSessionCounts = [];
     $partSessions = [];
     foreach ($dataset['part_matrix'] as $sid => $perMeeting) {
         foreach ($perMeeting as $mid => $_) {
             $partSessions[$mid] = true;
         }
     }
-    $partSessionCount = count($partSessions);
+    $meetingComponentSessionCounts['participation'] = count($partSessions);
+    foreach ($dataset['req_matrices'] as $componentId => $matrix) {
+        $sessions = [];
+        foreach ($matrix as $sid => $perMeeting) {
+            foreach ($perMeeting as $mid => $_) {
+                $sessions[$mid] = true;
+            }
+        }
+        $meetingComponentSessionCounts['req_' . $componentId] = count($sessions);
+    }
 
-    // Gradeable items per assessment component, with a planned total.
+    // Gradeable items per assessment_type leaf (built-in + custom), with a planned total.
     $componentItems = [];
-    foreach (['activities', 'quizzes', 'midterm', 'finals'] as $component) {
-        $type = insights_component_assessment_type($component);
+    foreach ($leaves as $key => $leaf) {
+        if ($leaf['kind'] !== 'assessment_type') {
+            continue;
+        }
+        $type = $leaf['assessment_type'];
         $items = insights_gradeable_items($dataset['items_by_type'][$type] ?? []);
         $configured = $dataset['settings'][$type] ?? null;
         $planned = max((int) ($configured ?? 0), count($dataset['items_by_type'][$type] ?? []));
-        $componentItems[$component] = ['items' => $items, 'planned' => $planned];
+        $componentItems[$key] = ['items' => $items, 'planned' => $planned];
     }
 
     $out = [];
@@ -339,10 +847,11 @@ function get_all_student_metrics(PDO $pdo, int $classId, ?array $dataset = null,
             $student,
             $dataset,
             $weights,
+            $leaves,
             $componentItems,
             $totalRegular,
             $takenRegular,
-            $partSessionCount,
+            $meetingComponentSessionCounts,
             $today
         );
     }
@@ -351,69 +860,92 @@ function get_all_student_metrics(PDO $pdo, int $classId, ?array $dataset = null,
 }
 
 /** Convenience wrapper for a single student. */
-function get_student_metrics(PDO $pdo, int $classId, int $studentId, ?array $dataset = null, ?array $weights = null): ?array
+function get_student_metrics(PDO $pdo, int $classId, int $studentId, ?array $dataset = null, ?array $weights = null, ?array $leaves = null): ?array
 {
-    $all = get_all_student_metrics($pdo, $classId, $dataset, $weights);
+    $all = get_all_student_metrics($pdo, $classId, $dataset, $weights, $leaves);
     return $all[$studentId] ?? null;
 }
 
 /**
  * The heart of the engine: turns one student's raw records into component
  * standings, a current grade, a projected final, trend, risk, and confidence.
+ * Iterates $leaves (built-in + instructor-added custom components) generically,
+ * dispatching on each leaf's `kind`:
+ *   - attendance: the one permanent Attendance leaf, status-based.
+ *   - meeting_component: Participation (built-in) or a custom Class Requirement
+ *     component — both a numeric score per class meeting, same math either way.
+ *   - assessment_type: Activities/Quizzes/Midterm/Finals (built-in) or a custom
+ *     Major Exam category — a set of gradeable class_assessment_items.
  */
-function compute_student_bundle(array $student, array $dataset, array $weights, array $componentItems, int $totalRegular, int $takenRegular, int $partSessionCount, string $today): array
+function compute_student_bundle(array $student, array $dataset, array $weights, array $leaves, array $componentItems, int $totalRegular, int $takenRegular, array $meetingComponentSessionCounts, string $today): array
 {
     $studentId = (int) $student['id'];
     $components = [];
-
-    // --- Attendance component ---
-    $attRow = $dataset['att_matrix'][$studentId] ?? [];
-    $attAttended = 0;
-    $attTaken = 0;
+    $series = [];   // chronological per-item pct for trend + charts (assessment_type leaves only)
+    $missingCount = 0;
     $unexcusedAbsences = 0;
-    foreach (insights_regular_meetings($dataset['meetings']) as $m) {
-        $status = $attRow[(int) $m['id']] ?? null;
-        if ($status === null) {
+
+    foreach ($leaves as $key => $leaf) {
+        $weight = (float) ($weights[$key] ?? $leaf['weight']);
+
+        if ($leaf['kind'] === 'attendance') {
+            $attRow = $dataset['att_matrix'][$studentId] ?? [];
+            $attAttended = 0;
+            $attTaken = 0;
+            foreach (insights_regular_meetings($dataset['meetings']) as $m) {
+                $status = $attRow[(int) $m['id']] ?? null;
+                if ($status === null) {
+                    continue;
+                }
+                $attTaken++;
+                if ($status === 'absent') {
+                    $unexcusedAbsences++;
+                }
+                if (in_array($status, ['present', 'late', 'excused'], true)) {
+                    $attAttended++;
+                }
+            }
+            $pct = $attTaken > 0 ? ($attAttended / $attTaken) * 100 : null;
+            $components[$key] = [
+                'pct' => $pct,
+                'has_data' => $pct !== null,
+                'completion' => $totalRegular > 0 ? $takenRegular / $totalRegular : 0.0,
+                'weight' => $weight,
+                'label' => $leaf['label'],
+            ];
             continue;
         }
-        $attTaken++;
-        if ($status === 'absent') {
-            $unexcusedAbsences++;
-        }
-        if (in_array($status, ['present', 'late', 'excused'], true)) {
-            $attAttended++;
-        }
-    }
-    $attPct = $attTaken > 0 ? ($attAttended / $attTaken) * 100 : null;
-    $components['attendance'] = [
-        'pct' => $attPct,
-        'has_data' => $attPct !== null,
-        'completion' => $totalRegular > 0 ? $takenRegular / $totalRegular : 0.0,
-        'weight' => (float) $weights['attendance'],
-    ];
 
-    // --- Participation component ---
-    $partRow = $dataset['part_matrix'][$studentId] ?? [];
-    $partSum = 0.0;
-    $partCount = 0;
-    foreach ($partRow as $entry) {
-        $partSum += (float) $entry['score'];
-        $partCount++;
-    }
-    $partPct = ($partCount > 0 && $dataset['part_max'] > 0) ? ($partSum / $partCount / $dataset['part_max']) * 100 : null;
-    $components['participation'] = [
-        'pct' => $partPct,
-        'has_data' => $partPct !== null,
-        'completion' => $totalRegular > 0 ? $partSessionCount / $totalRegular : 0.0,
-        'weight' => (float) $weights['participation'],
-    ];
+        if ($leaf['kind'] === 'meeting_component') {
+            if (($leaf['score_source'] ?? '') === 'participation') {
+                $row = $dataset['part_matrix'][$studentId] ?? [];
+                $max = (float) $dataset['part_max'];
+            } else {
+                $componentId = (int) ($leaf['component_id'] ?? 0);
+                $row = $dataset['req_matrices'][$componentId][$studentId] ?? [];
+                $max = (float) ($leaf['max_score'] ?? 100);
+            }
+            $sum = 0.0;
+            $count = 0;
+            foreach ($row as $entry) {
+                $sum += (float) $entry['score'];
+                $count++;
+            }
+            $pct = ($count > 0 && $max > 0) ? ($sum / $count / $max) * 100 : null;
+            $sessions = (int) ($meetingComponentSessionCounts[$key] ?? 0);
+            $components[$key] = [
+                'pct' => $pct,
+                'has_data' => $pct !== null,
+                'completion' => $totalRegular > 0 ? $sessions / $totalRegular : 0.0,
+                'weight' => $weight,
+                'label' => $leaf['label'],
+            ];
+            continue;
+        }
 
-    // --- Assessment components + chronological pct series ---
-    $series = [];   // chronological per-item pct for trend + charts
-    $missingCount = 0;
-    foreach (['activities', 'quizzes', 'midterm', 'finals'] as $component) {
-        $items = $componentItems[$component]['items'];
-        $planned = $componentItems[$component]['planned'];
+        // kind === 'assessment_type': Activities/Quizzes/Midterm/Finals or a custom Major Exam.
+        $items = $componentItems[$key]['items'] ?? [];
+        $planned = $componentItems[$key]['planned'] ?? 0;
         $sumPct = 0.0;
         $graded = 0;
         foreach ($items as $item) {
@@ -436,13 +968,17 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
             }
         }
         $pct = $graded > 0 ? $sumPct / $graded : null;
-        $components[$component] = [
+        $components[$key] = [
             'pct' => $pct,
             'has_data' => $pct !== null,
             'completion' => $planned > 0 ? min(1.0, $graded / $planned) : 0.0,
-            'weight' => (float) $weights[$component],
+            'weight' => $weight,
+            'label' => $leaf['label'],
         ];
     }
+
+    $attPct = $components['attendance']['pct'] ?? null;
+    $partPct = $components['participation']['pct'] ?? null;
 
     // Order the series chronologically (by date, then a stable type/position order).
     $typeOrder = ['activity' => 0, 'quiz' => 1, 'midterm' => 2, 'finals' => 3];
@@ -628,12 +1164,11 @@ function compute_goal_analysis(array $bundle, float $goal): array
 
     // Which components still have unearned weight (where the effort must go).
     $remainingComponents = [];
-    $labels = grading_weight_components();
     foreach ($bundle['components'] as $key => $c) {
         $unearned = $c['weight'] * (1 - $c['completion']);
         if ($unearned > 0.001) {
             $remainingComponents[$key] = [
-                'label' => $labels[$key] ?? ucfirst($key),
+                'label' => $c['label'] ?? ucfirst($key),
                 'remaining_weight' => $unearned,
             ];
         }
@@ -906,15 +1441,18 @@ function get_grade_distribution(array $metrics): array
     return ['labels' => array_keys($bands), 'values' => array_values($bands)];
 }
 
-/** Per-component graded-item completion %, for a progress bar chart. */
+/** Per-assessment-type graded-item completion %, for a progress bar chart. */
 function get_completion_progress(array $dataset): array
 {
+    $types = ['activity' => 'Activities', 'quiz' => 'Quizzes', 'midterm' => 'Midterm', 'finals' => 'Finals'];
+    foreach ($dataset['major_exam_categories'] ?? [] as $c) {
+        $types[(string) $c['slug']] = (string) $c['label'];
+    }
+
     $labels = [];
     $values = [];
-    foreach (['activities' => 'Activities', 'quizzes' => 'Quizzes', 'midterm' => 'Midterm', 'finals' => 'Finals'] as $component => $label) {
-        $type = insights_component_assessment_type($component);
+    foreach ($types as $type => $label) {
         $items = $dataset['items_by_type'][$type] ?? [];
-        $total = count($items);
         $ready = count(insights_gradeable_items($items));
         // "Complete" = gradeable items that have at least one score.
         $graded = 0;
@@ -1040,7 +1578,7 @@ function get_class_descriptive_analytics(PDO $pdo, int $classId, array $dataset,
 
     // Grade component breakdown (class avg % per component + weight).
     $componentBreakdown = [];
-    foreach (grading_weight_components() as $key => $label) {
+    foreach (grading_weight_components_for_class($pdo, $classId) as $key => $label) {
         $vals = [];
         foreach ($scopedMetrics as $m) {
             if ($m['components'][$key]['has_data']) {
@@ -1129,7 +1667,7 @@ function get_class_diagnostic_analytics(PDO $pdo, int $classId, array $dataset, 
 
     // Grade component loss: avg points lost per component = weight × (1 − avgPct/100).
     $componentLoss = [];
-    foreach (grading_weight_components() as $key => $label) {
+    foreach (grading_weight_components_for_class($pdo, $classId) as $key => $label) {
         $vals = [];
         foreach ($scopedMetrics as $m) {
             if ($m['components'][$key]['has_data']) {
@@ -1316,16 +1854,15 @@ function generate_student_recommendations(array $bundle, array $weights): array
     foreach ($bundle['components'] as $key => $c) {
         if ($c['has_data'] && $c['weight'] > 0) {
             if ($weakest === null || $c['pct'] < $weakest['pct']) {
-                $weakest = ['key' => $key, 'pct' => $c['pct']];
+                $weakest = ['label' => $c['label'] ?? ucfirst($key), 'pct' => $c['pct']];
             }
         }
     }
     if ($weakest !== null && $weakest['pct'] < 70) {
-        $labels = grading_weight_components();
         $recs[] = [
             'icon' => 'bi-book',
             'severity' => 'medium',
-            'title' => 'Review ' . strtolower($labels[$weakest['key']] ?? $weakest['key']) . ' (currently ' . round($weakest['pct']) . '%)',
+            'title' => 'Review ' . strtolower($weakest['label']) . ' (currently ' . round($weakest['pct']) . '%)',
             'text' => 'This is the student\'s weakest graded component. Targeted practice here yields the biggest grade improvement per hour.',
         ];
     }

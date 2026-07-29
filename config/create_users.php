@@ -2,7 +2,7 @@
 /**
  * ============================================================
  * File     : config/create_users.php
- * Project  : EDUPREDICT
+ * Project  : ClassAide
  * Purpose  : One-time development utility to create initial
  *            Administrator and Instructor accounts.
  *
@@ -19,7 +19,7 @@ $accounts = [
     [
         'role'        => 'administrator',
         'username'    => 'admin',
-        'email'       => 'admin@edupredict.local',
+        'email'       => 'admin@classaide.local',
         'password'    => 'Admin@123',
         'employee_no' => 'ADM-0001',
         'first_name'  => 'System',
@@ -30,7 +30,7 @@ $accounts = [
     [
         'role'        => 'instructor',
         'username'    => 'instructor',
-        'email'       => 'instructor@edupredict.local',
+        'email'       => 'instructor@classaide.local',
         'password'    => 'Instructor@123',
         'employee_no' => 'INS-0001',
         'first_name'  => 'Demo',
@@ -42,10 +42,10 @@ $accounts = [
 ];
 
 try {
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>EDUPREDICT User Creation</title>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ClassAide User Creation</title>';
     echo '<style>body{font-family:Arial,sans-serif;max-width:900px;margin:32px auto;color:#172033}table{border-collapse:collapse;width:100%;margin-top:16px}td,th{border:1px solid #d9deea;padding:10px;text-align:left}.ok{color:#047857}.warn{color:#b45309}.danger{color:#b91c1c}</style>';
     echo '</head><body>';
-    echo '<h1>EDUPREDICT - Default User Creation</h1>';
+    echo '<h1>ClassAide - Default User Creation</h1>';
 
     $checkStmt = $pdo->prepare('SELECT id FROM users WHERE username = :username OR email = :email LIMIT 1');
     $insertUserStmt = $pdo->prepare(
@@ -128,6 +128,6 @@ try {
         $pdo->rollBack();
     }
 
-    error_log('[EDUPREDICT CREATE USERS ERROR] ' . $e->getMessage());
+    error_log('[CLASSAIDE CREATE USERS ERROR] ' . $e->getMessage());
     die('Unable to create development users. Check the server logs for details.');
 }

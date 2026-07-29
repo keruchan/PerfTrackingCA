@@ -221,7 +221,7 @@ function render_dashboard_page(array $page): void
     $displayName = current_display_name($page['fallback_name'] ?? 'User');
     $roleLabel = (string) ($page['role_label'] ?? 'User');
     $title = (string) ($page['title'] ?? 'Dashboard');
-    $eyebrow = (string) ($page['eyebrow'] ?? 'EDUPREDICT');
+    $eyebrow = (string) ($page['eyebrow'] ?? 'ClassAide');
     $description = (string) ($page['description'] ?? 'Monitor academic performance from one organized workspace.');
     $active = (string) ($page['active_route'] ?? $page['active'] ?? 'Dashboard');
     $menuItems = $page['menu'] ?? [];
@@ -249,7 +249,7 @@ function render_dashboard_page(array $page): void
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>EDUPREDICT | <?php echo e($title); ?></title>
+    <title>ClassAide | <?php echo e($title); ?></title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -266,7 +266,7 @@ function render_dashboard_page(array $page): void
             <div class="brand-block">
                 <span class="brand-mark" aria-hidden="true"><i class="bi bi-bar-chart-steps"></i></span>
                 <div>
-                    <div class="brand-word">EDUPREDICT</div>
+                    <div class="brand-word">ClassAide</div>
                     <div class="brand-sub"><?php echo e($roleLabel); ?></div>
                 </div>
             </div>
@@ -281,7 +281,7 @@ function render_dashboard_page(array $page): void
         <div class="mobile-topbar">
             <div class="d-flex align-items-center gap-2">
                 <span class="brand-mark small" aria-hidden="true"><i class="bi bi-bar-chart-steps"></i></span>
-                <span class="brand-word">EDUPREDICT</span>
+                <span class="brand-word">ClassAide</span>
             </div>
             <button class="btn-icon" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobileNav" aria-controls="mobileNav" aria-label="Open navigation menu">
                 <i class="bi bi-list"></i>
@@ -304,7 +304,7 @@ function render_dashboard_page(array $page): void
         <main class="main" id="main-content">
             <header class="topbar" aria-label="Dashboard toolbar">
                 <div>
-                    <div class="breadcrumb-line">EDUPREDICT / <?php echo e($roleLabel); ?></div>
+                    <div class="breadcrumb-line">ClassAide / <?php echo e($roleLabel); ?></div>
                     <div class="date-line"><?php echo e($todayLabel); ?></div>
                 </div>
                 <div class="topbar-actions">

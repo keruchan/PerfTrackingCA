@@ -30,7 +30,7 @@ render_dashboard_page([
             <div class="empty-state large mt-4">
                 <i class="bi bi-easel2"></i>
                 <span>You haven't joined any classes yet. Enter a class code to get started, then your grades, attendance, and predictions will appear here.</span>
-                <a class="btn btn-edupredict mt-3" href="<?php echo e(url_for('pages/student/classes.php')); ?>"><i class="bi bi-door-open"></i> Join a class</a>
+                <a class="btn btn-classaide mt-3" href="<?php echo e(url_for('pages/student/classes.php')); ?>"><i class="bi bi-door-open"></i> Join a class</a>
             </div>
             <?php
             return;
@@ -92,7 +92,7 @@ render_dashboard_page([
                             <?php if ($c['missing_count'] > 0): ?><span class="status-pill small tone-slate"><i class="bi bi-clipboard-x"></i> <?php echo (int) $c['missing_count']; ?> missing</span><?php endif; ?>
                         </div>
                         <div class="dash-class-actions">
-                            <a class="btn btn-edupredict btn-sm" href="<?php echo e($classInsights); ?>"><i class="bi bi-graph-up"></i> My insights</a>
+                            <a class="btn btn-classaide btn-sm" href="<?php echo e($classInsights); ?>"><i class="bi bi-graph-up"></i> My insights</a>
                         </div>
                     </article>
                 <?php endforeach; ?>

@@ -82,7 +82,7 @@ render_dashboard_page([
                         </select>
                         <small class="text-secondary">Disabled accounts are skipped automatically.</small>
                     </div>
-                    <button class="btn btn-edupredict mt-3" type="submit"><i class="bi bi-megaphone"></i> Send announcement</button>
+                    <button class="btn btn-classaide mt-3" type="submit"><i class="bi bi-megaphone"></i> Send announcement</button>
                 </form>
             </article>
 

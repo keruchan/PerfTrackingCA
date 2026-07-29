@@ -7,6 +7,8 @@ require_once __DIR__ . '/../../includes/dashboard_layout.php';
 
 require_role('administrator');
 
+ensure_dean_settings_seed($pdo);
+
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['settings_action'] ?? '') === 'save') {
@@ -76,7 +78,7 @@ render_dashboard_page([
                                 </div>
                             <?php endforeach; ?>
                         <?php endforeach; ?>
-                        <button class="btn btn-edupredict mt-2" type="submit"><i class="bi bi-check2-circle"></i> Save settings</button>
+                        <button class="btn btn-classaide mt-2" type="submit"><i class="bi bi-check2-circle"></i> Save settings</button>
                     </form>
                 <?php endif; ?>
             </article>

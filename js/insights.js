@@ -21,18 +21,18 @@
 
     // Fixed-order palette, sourced from the app's design tokens (css/dashboard.css).
     var PALETTE = {
-        indigo: '#4f46e5',
-        emerald: '#10b981',
-        amber: '#f59e0b',
-        rose: '#f43f5e',
-        blue: '#1e3a8a',
-        slate: '#64748b'
+        indigo: '#c86645',
+        emerald: '#d17a57',
+        amber: '#c0844e',
+        rose: '#a94435',
+        blue: '#9f442f',
+        slate: '#85786d'
     };
     // Fixed categorical order for pie/doughnut slices.
-    var CATEGORICAL = ['#4f46e5', '#10b981', '#f59e0b', '#f43f5e', '#1e3a8a', '#64748b'];
+    var CATEGORICAL = ['#c86645', '#d17a57', '#c0844e', '#a94435', '#9f442f', '#85786d'];
 
-    var GRID = 'rgba(148, 163, 184, 0.22)';
-    var TICK = '#475569';
+    var GRID = 'rgba(166, 147, 132, 0.22)';
+    var TICK = '#6f6258';
 
     Chart.defaults.font.family = "'Inter', 'Manrope', system-ui, sans-serif";
     Chart.defaults.color = TICK;
@@ -126,7 +126,7 @@
                     label: series.label,
                     data: series.data,
                     backgroundColor: colors,
-                    borderColor: '#ffffff',
+                    borderColor: '#fffbf5',
                     borderWidth: 2
                 }]
             },

@@ -7,7 +7,7 @@
             return;
         }
 
-        const scrollKey = 'edupredict:sheetScroll:' + window.location.pathname;
+        const scrollKey = 'classaide:sheetScroll:' + window.location.pathname;
 
         if ('scrollRestoration' in window.history) {
             window.history.scrollRestoration = 'manual';
@@ -469,7 +469,7 @@
 
         const isGraded = (student) => {
             if (sheetForm) {
-                const input = sheetForm.querySelector(`[data-participation-score][name="participation[${student.id}]"]`);
+                const input = sheetForm.querySelector(`[data-participation-score][name$="[${student.id}]"]`);
                 if (input && input.value.trim() !== '') {
                     return true;
                 }
@@ -596,7 +596,7 @@
                 }
                 numeric = Math.max(0, Math.min(maxScore, numeric));
 
-                const scoreField = sheetForm.querySelector(`[data-participation-score][name="participation[${currentStudent.id}]"]`);
+                const scoreField = sheetForm.querySelector(`[data-participation-score][name$="[${currentStudent.id}]"]`);
                 if (scoreField) {
                     scoreField.value = String(numeric);
                 }
@@ -829,13 +829,16 @@
         });
     });
 
-    // Grading Settings: live sum-to-100 total + dirty/saved feedback for the fixed
-    // 6-weight form.
+    // Grading Settings: live sum-to-100 total for the 4 top-level categories,
+    // per-category child-sum-vs-parent-cap checks for Class Requirements and
+    // Major Exams (built-ins + any instructor-added custom items), and
+    // dirty/saved feedback.
     const gradingForm = document.querySelector('[data-grading-weights-form]');
 
     if (gradingForm) {
-        const trackedInputs = [...gradingForm.querySelectorAll('[data-grading-weight-input], [name="passing_grade"]')];
-        const weightInputs = [...gradingForm.querySelectorAll('[data-grading-weight-input]')];
+        const parentInputs = [...gradingForm.querySelectorAll('[data-grading-weight-input]')];
+        const childInputs = [...gradingForm.querySelectorAll('[data-grading-child-input]')];
+        const trackedInputs = [...gradingForm.querySelectorAll('[data-grading-weight-input], [data-grading-child-input], [name="passing_grade"]')];
         const totalOutput = gradingForm.querySelector('[data-grading-total]');
         const statusPanel = gradingForm.querySelector('[data-grading-status]');
         const messageOutput = gradingForm.querySelector('[data-grading-message]');
@@ -867,21 +870,62 @@
             }
         };
 
+        const parentInputFor = (key) => gradingForm.querySelector(`[data-grading-weight-input]#weight-${key}`)
+            || gradingForm.querySelector(`[name="${key}_weight"]`);
+
+        const categoryLabels = { requirements: 'Class Requirements', major_exams: 'Major Exams' };
+
+        const validateChildGroup = (parentKey) => {
+            const category = gradingForm.querySelector(`[data-grading-category="${parentKey}"]`);
+            const statusEl = gradingForm.querySelector(`[data-grading-child-status="${parentKey}"]`);
+            const parentInput = parentInputFor(parentKey);
+            const groupInputs = childInputs.filter((input) => input.getAttribute('data-grading-parent') === parentKey);
+
+            if (!groupInputs.length || !parentInput) {
+                return true;
+            }
+
+            const childSum = Math.round(groupInputs.reduce((sum, input) => sum + numberFromInput(input), 0) * 100) / 100;
+            const parentValue = numberFromInput(parentInput);
+            const withinCap = childSum <= parentValue + 0.005;
+
+            if (statusEl) {
+                statusEl.hidden = withinCap;
+                if (!withinCap) {
+                    statusEl.textContent = `Items under ${categoryLabels[parentKey] || parentKey} total ${childSum}%, which exceeds its ${parentValue}% weight.`;
+                }
+            }
+            if (category) {
+                category.classList.toggle('is-invalid', !withinCap);
+            }
+
+            return withinCap;
+        };
+
         const validateGrading = () => {
-            const total = weightInputs.reduce((sum, input) => sum + numberFromInput(input), 0);
+            const total = parentInputs.reduce((sum, input) => sum + numberFromInput(input), 0);
             const rounded = Math.round(total * 100) / 100;
-            const isValid = rounded === 100;
+            const topLevelValid = rounded === 100;
+
+            let childrenValid = true;
+            ['requirements', 'major_exams'].forEach((parentKey) => {
+                if (!validateChildGroup(parentKey)) {
+                    childrenValid = false;
+                }
+            });
+
+            const isValid = topLevelValid && childrenValid;
 
             if (totalOutput) {
                 totalOutput.textContent = String(rounded);
             }
             if (statusPanel) {
-                statusPanel.classList.toggle('is-invalid', !isValid);
+                statusPanel.classList.toggle('is-invalid', !topLevelValid);
             }
             if (messageOutput) {
-                messageOutput.textContent = isValid
+                messageOutput.textContent = topLevelValid
                     ? 'Weights total exactly 100%. Ready to save.'
-                    : `Component weights total ${rounded}%. Adjust them to equal 100%.`;
+                    : `Class Requirements + Activities + Quizzes + Major Exams total ${rounded}%. Adjust them to equal 100%.`;
             }
             if (saveButton) {
                 saveButton.disabled = !isValid;

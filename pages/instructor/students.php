@@ -100,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['class_action'] ?? '') === 
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            error_log('[EDUPREDICT STUDENT CLASS REMOVE ERROR] ' . $e->getMessage());
+            error_log('[CLASSAIDE STUDENT CLASS REMOVE ERROR] ' . $e->getMessage());
             $errors[] = 'Unable to remove the student from this class right now. Please try again.';
         }
     }
@@ -196,7 +196,7 @@ render_dashboard_page([
             <div class="empty-state large mt-4">
                 <i class="bi bi-people"></i>
                 <span>No students are enrolled in your active classes yet. Share a class code so students can join.</span>
-                <a class="btn btn-edupredict mt-3" href="<?php echo e(url_for('classes')); ?>"><i class="bi bi-easel2"></i> Go to Classes</a>
+                <a class="btn btn-classaide mt-3" href="<?php echo e(url_for('classes')); ?>"><i class="bi bi-easel2"></i> Go to Classes</a>
             </div>
         <?php else: ?>
             <form method="get" action="<?php echo e(url_for('pages/instructor/students.php')); ?>" class="insights-filter-bar mt-4">

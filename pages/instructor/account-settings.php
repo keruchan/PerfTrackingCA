@@ -123,7 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($pdo->inTransaction()) {
                         $pdo->rollBack();
                     }
-                    error_log('[EDUPREDICT ACCOUNT SETTINGS ERROR] ' . $e->getMessage());
+                    error_log('[CLASSAIDE ACCOUNT SETTINGS ERROR] ' . $e->getMessage());
                     $profileErrors[] = 'Unable to update your account right now. Please try again.';
                 }
             }
@@ -248,7 +248,7 @@ render_dashboard_page([
                             <input type="text" class="form-control" id="contact" name="contact" maxlength="20" value="<?php echo e($profile['contact'] ?? ''); ?>" placeholder="e.g. 0917 123 4567">
                         </div>
                     </div>
-                    <button class="btn btn-edupredict mt-2" type="submit"><i class="bi bi-check2-circle"></i> Save account</button>
+                    <button class="btn btn-classaide mt-2" type="submit"><i class="bi bi-check2-circle"></i> Save account</button>
                 </form>
             </article>
 
@@ -275,7 +275,7 @@ render_dashboard_page([
                         <label class="form-label" for="confirm_password">Confirm new password</label>
                         <input type="password" class="form-control" id="confirm_password" name="confirm_password" autocomplete="new-password" required>
                     </div>
-                    <button class="btn btn-edupredict mt-3" type="submit"><i class="bi bi-shield-lock"></i> Update password</button>
+                    <button class="btn btn-classaide mt-3" type="submit"><i class="bi bi-shield-lock"></i> Update password</button>
                 </form>
             </article>
         </section>
