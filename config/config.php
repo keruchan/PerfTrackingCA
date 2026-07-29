@@ -61,10 +61,23 @@ if ($documentRoot !== '' && strncmp(strtolower($projectRoot), strtolower($docume
 $basePath = '/' . trim($basePath, '/');
 define('APP_BASE_PATH', $basePath === '/' ? '' : $basePath);
 
-define('DB_HOST', 'localhost');
-define('DB_NAME', 'u763192172_edutrack');
-define('DB_USER', 'u763192172_edutr');
-define('DB_PASS', 'Classaide123');
+// DB credentials are NOT committed to git. Each environment (local XAMPP,
+// the live Hostinger server) keeps its own config/db.local.php — gitignored,
+// never deployed, never pushed. See config/db.local.example.php for the
+// expected format. Local dev falls back to XAMPP's well-known root/no-password
+// default when that file doesn't exist, so a fresh checkout still runs locally
+// with zero setup.
+$dbLocalFile = __DIR__ . '/db.local.php';
+
+if (is_file($dbLocalFile)) {
+    require $dbLocalFile;
+} else {
+    define('DB_HOST', 'localhost');
+    define('DB_NAME', 'classaide_db');
+    define('DB_USER', 'root');
+    define('DB_PASS', '');
+}
+
 define('DB_CHARSET', 'utf8mb4');
 
 $dsn = 'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=' . DB_CHARSET;

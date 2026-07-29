@@ -1,0 +1,8 @@
+# Real per-environment DB credentials — never commit these. Each environment
+# (local XAMPP, the live Hostinger server) keeps its own copy. See
+# config/db.local.example.php for the template.
+config/db.local.php
+
+# OS/editor cruft
+.DS_Store
+Thumbs.db
