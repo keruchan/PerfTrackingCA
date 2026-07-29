@@ -22,4 +22,4 @@ jobs:
           protocol: ftp
           port: ${{ secrets.PORT }}
           local-dir: ./
-          server-dir: /domains/ccsbsis.com/public_html/classaide/
+          server-dir: /domains/ccsbsis.com/public_html/edutrack/
