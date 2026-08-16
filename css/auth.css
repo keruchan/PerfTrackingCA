@@ -1,15 +1,15 @@
 :root {
-    --blue-950: #2a2522;
-    --blue-900: #b85f40;
-    --blue-800: #9f442f;
-    --indigo-600: #c86645;
-    --emerald-500: #d17a57;
-    --slate-600: #6f6258;
-    --slate-100: #f3e8dc;
-    --line: #d8c8b8;
-    --paper: #fffbf5;
+    --blue-950: #0f172a;
+    --blue-900: #172554;
+    --blue-800: #1e3a8a;
+    --indigo-600: #4f46e5;
+    --emerald-500: #10b981;
+    --slate-600: #475569;
+    --slate-100: #f1f5f9;
+    --line: #dbe3ef;
+    --paper: #ffffff;
     --radius: 8px;
-    --shadow: 0 20px 60px rgba(42, 37, 34, 0.16);
+    --shadow: 0 20px 60px rgba(15, 23, 42, 0.16);
 }
 
 * {
@@ -21,7 +21,10 @@ body {
     min-height: 100vh;
     font-family: "Inter", system-ui, sans-serif;
     color: var(--blue-950);
-    background: linear-gradient(135deg, #c86645, #b85f40 42%, #f8f0e7 42%);
+    background:
+        radial-gradient(circle at 18% 14%, rgba(79, 70, 229, 0.16), transparent 28%),
+        radial-gradient(circle at 84% 18%, rgba(16, 185, 129, 0.14), transparent 25%),
+        linear-gradient(135deg, #eef2ff, #ecfeff 48%, #f8fafc);
 }
 
 h1,
@@ -58,8 +61,8 @@ button:focus-visible,
 }
 
 .auth-shell.spacious {
-    align-items: flex-start;
-    padding: 2rem 1.2rem;
+    align-items: center;
+    padding: 0.75rem 1rem;
 }
 
 .auth-card,
@@ -74,8 +77,13 @@ button:focus-visible,
     box-shadow: var(--shadow);
 }
 
+.auth-card {
+    min-height: 640px;
+}
+
 .register-card {
-    grid-template-columns: 0.8fr 1.2fr;
+    width: min(1240px, 100%);
+    grid-template-columns: 0.62fr 1.38fr;
 }
 
 .auth-side {
@@ -84,9 +92,8 @@ button:focus-visible,
     justify-content: space-between;
     min-height: 620px;
     padding: 2.2rem;
-    color: #fffbf5;
-    background:
-        linear-gradient(160deg, rgba(127, 53, 40, 0.97), rgba(184, 95, 64, 0.94)),
+    color: #fff;
+    background: linear-gradient(160deg, rgba(15, 23, 42, 0.96), rgba(30, 58, 138, 0.94)),
         url("../assets/img/hero-learning-analytics.png");
     background-size: cover;
     background-position: center;
@@ -96,7 +103,7 @@ button:focus-visible,
     display: inline-flex;
     align-items: center;
     gap: 0.6rem;
-    color: #fffbf5;
+    color: #fff;
     font-weight: 800;
 }
 
@@ -111,7 +118,7 @@ button:focus-visible,
     align-items: center;
     justify-content: center;
     border-radius: var(--radius);
-    color: #fffbf5;
+    color: #fff;
     background: linear-gradient(135deg, var(--indigo-600), var(--emerald-500));
 }
 
@@ -123,13 +130,18 @@ button:focus-visible,
     line-height: 1.02;
 }
 
+.register-intro h1 {
+    margin: 0.45rem 0;
+    font-size: clamp(1.85rem, 3vw, 2.45rem);
+}
+
 .auth-side p {
-    color: rgba(255, 251, 245, 0.78);
+    color: rgba(255, 255, 255, 0.78);
 }
 
 .auth-footnote {
-    color: rgba(255, 251, 245, 0.74);
-    border-top: 1px solid rgba(255, 251, 245, 0.18);
+    color: rgba(255, 255, 255, 0.74);
+    border-top: 1px solid rgba(255, 255, 255, 0.18);
     padding-top: 1rem;
 }
 
@@ -148,8 +160,19 @@ button:focus-visible,
     padding: clamp(1.35rem, 4vw, 2.4rem);
 }
 
-.auth-form-panel h2 {
-    margin: 0.3rem 0;
+.register-form-panel,
+.register-intro {
+    padding: clamp(1rem, 2.2vw, 1.6rem);
+}
+
+.auth-form-panel,
+.register-form-panel {
+    align-self: center;
+}
+
+.auth-form-panel h2,
+.form-panel-header h2 {
+    margin: 0.2rem 0;
     font-size: 1.8rem;
     font-weight: 800;
 }
@@ -163,19 +186,58 @@ button:focus-visible,
 .form-control {
     border-color: var(--line);
     border-radius: var(--radius);
-    padding: 0.75rem 0.85rem;
+    padding: 0.52rem 0.72rem;
+    font-size: 0.95rem;
+}
+
+.form-label {
+    margin-bottom: 0.28rem;
+    color: var(--slate-600);
+    font-size: 0.82rem;
+    font-weight: 750;
 }
 
 .form-control:focus {
     border-color: var(--indigo-600);
-    box-shadow: 0 0 0 0.2rem rgba(200, 102, 69, 0.14);
+    box-shadow: 0 0 0 0.2rem rgba(79, 70, 229, 0.14);
+}
+
+.password-field {
+    position: relative;
+}
+
+.password-field .form-control {
+    padding-right: 2.65rem;
+}
+
+.password-toggle {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    right: 0.34rem;
+    width: 2rem;
+    height: 2rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    color: var(--slate-600);
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+}
+
+.password-toggle:hover,
+.password-toggle:focus-visible {
+    color: var(--blue-900);
+    background: var(--slate-100);
 }
 
 .btn-classaide {
-    --bs-btn-color: #fffbf5;
+    --bs-btn-color: #fff;
     --bs-btn-bg: var(--blue-900);
     --bs-btn-border-color: var(--blue-900);
-    --bs-btn-hover-color: #fffbf5;
+    --bs-btn-hover-color: #fff;
     --bs-btn-hover-bg: var(--indigo-600);
     --bs-btn-hover-border-color: var(--indigo-600);
     display: inline-flex;
@@ -183,31 +245,127 @@ button:focus-visible,
     justify-content: center;
     gap: 0.45rem;
     border-radius: var(--radius);
-    padding: 0.82rem 1rem;
+    padding: 0.7rem 1rem;
     font-weight: 800;
 }
 
 .switch-link {
-    margin: 1.3rem 0 0;
+    margin: 0.9rem 0 0;
     text-align: center;
 }
 
 .register-intro {
-    background: linear-gradient(160deg, #b85f40, #c86645);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1rem;
+    background:
+        linear-gradient(180deg, rgba(248, 250, 252, 0.94), rgba(238, 242, 255, 0.92)),
+        url("../assets/img/hero-learning-analytics.png");
+    background-size: cover;
+    background-position: center;
     border-right: 1px solid var(--line);
 }
 
 .register-intro,
 .register-intro p {
-    color: #fffbf5;
+    color: var(--slate-600);
 }
 
 .register-intro .auth-brand.dark {
-    color: #fffbf5;
+    color: var(--blue-900);
 }
 
 .register-intro .section-label {
-    color: #ffe0d2;
+    color: var(--emerald-500);
+}
+
+.auth-highlights {
+    display: grid;
+    gap: 0.48rem;
+}
+
+.auth-highlights div {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.58rem 0.65rem;
+    color: var(--blue-900);
+    border: 1px solid rgba(219, 227, 239, 0.86);
+    border-radius: var(--radius);
+    background: rgba(255, 255, 255, 0.78);
+    font-weight: 800;
+}
+
+.auth-highlights i {
+    width: 1.8rem;
+    height: 1.8rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--indigo-600);
+    border-radius: var(--radius);
+    background: #e0e7ff;
+}
+
+.form-panel-header {
+    margin-bottom: 0.7rem;
+}
+
+.form-panel-header .form-copy {
+    margin-bottom: 0;
+}
+
+.register-form-grid {
+    display: grid;
+    gap: 0.72rem;
+}
+
+.form-section {
+    padding: 0 0 0.72rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.form-section:last-of-type {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.form-section-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-bottom: 0.5rem;
+}
+
+.register-actions {
+    padding-top: 0.05rem;
+}
+
+.register-bottom-link {
+    margin-top: 0.7rem;
+    font-size: 0.9rem;
+}
+
+.form-section-heading span {
+    width: 1.65rem;
+    height: 1.65rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--indigo-600);
+    border-radius: var(--radius);
+    background: #eef2ff;
+    font-size: 0.86rem;
+}
+
+.form-section-heading h3 {
+    margin: 0;
+    color: var(--blue-900);
+    font-size: 0.92rem;
+    font-weight: 800;
 }
 
 .alert {
@@ -239,5 +397,9 @@ button:focus-visible,
     .register-card {
         min-height: 100vh;
         border-radius: 0;
+    }
+
+    .form-section {
+        padding: 0.85rem;
     }
 }

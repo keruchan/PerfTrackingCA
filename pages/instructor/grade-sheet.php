@@ -96,8 +96,8 @@ $headerTitle = $subjectLine . ($sectionLabel !== '' ? ' (' . $sectionLabel . ')'
     body { font-family: 'Segoe UI', Arial, sans-serif; color: #1a1a1a; margin: 0; padding: 1.5rem; background: #f2f2f2; }
     .sheet { max-width: 1200px; margin: 0 auto; background: #fff; padding: 1.5rem 2rem 2.5rem; box-shadow: 0 1px 6px rgba(0,0,0,0.15); }
     .toolbar { max-width: 1200px; margin: 0 auto 1rem; display: flex; justify-content: flex-end; gap: 0.5rem; }
-    .toolbar button { font: inherit; padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid #cfa16b; background: #b5651d; color: #fff; cursor: pointer; }
-    .toolbar button:hover { background: #a4581a; }
+    .toolbar button { font: inherit; padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid #93c5fd; background: #172554; color: #fff; cursor: pointer; }
+    .toolbar button:hover { background: #1e3a8a; }
     .preview-banner { max-width: 1200px; margin: 0 auto 0.75rem; padding: 0.6rem 1rem; border-radius: 6px; background: #fff3cd; border: 1px solid #ffe08a; color: #7a5a00; font-size: 0.9rem; text-align: center; }
     h1 { font-size: 1.05rem; text-align: center; margin: 0 0 0.15rem; text-transform: uppercase; letter-spacing: 0.03em; }
     .subhead { text-align: center; font-size: 0.85rem; color: #444; margin: 0 0 0.9rem; }
@@ -136,6 +136,7 @@ $headerTitle = $subjectLine . ($sectionLabel !== '' ? ' (' . $sectionLabel . ')'
             echo implode(' &middot; ', array_map('e', $subheadParts));
             ?>
         </p>
+        <p class="subhead">Passing: <?php echo e(format_score((float) $structure['passing_grade'])); ?>% | Grade base: <?php echo e(format_score((float) $structure['grade_base'])); ?>%</p>
 
         <table>
             <thead>

@@ -194,12 +194,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <span><i class="bi bi-bar-chart-steps"></i></span>
                     ClassAide
                 </a>
-                <p class="section-label">Student access</p>
-                <h1>Create your learner account</h1>
-                <p>Student accounts begin as pending records so administrators can verify access before class enrollment begins.</p>
+                <div>
+                    <p class="section-label">Student access</p>
+                    <h1>Create your learner account</h1>
+                    <p>Submit your details once. After administrator approval, you can join classes and monitor your grades, attendance, predictions, and warnings.</p>
+                </div>
+                <div class="auth-highlights" aria-label="Registration process">
+                    <div><i class="bi bi-person-vcard"></i><span>Student profile</span></div>
+                    <div><i class="bi bi-shield-check"></i><span>Admin approval</span></div>
+                    <div><i class="bi bi-door-open"></i><span>Class access</span></div>
+                </div>
             </div>
 
             <div class="register-form-panel">
+                <div class="form-panel-header">
+                    <p class="section-label">Registration</p>
+                    <h2>Student information</h2>
+                    <p class="form-copy">Use accurate details so your account can be verified and connected to your classes.</p>
+                </div>
+
                 <?php if ($successMessage !== ''): ?>
                     <div class="alert alert-success" role="alert">
                         <?php echo e($successMessage); ?>
@@ -221,57 +234,94 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <form method="post" action="register.php" novalidate>
                     <input type="hidden" name="csrf_token" value="<?php echo e($csrfToken); ?>">
 
-                    <div class="row g-3">
-                        <div class="col-md-4">
-                            <label for="first_name" class="form-label">First name</label>
-                            <input type="text" class="form-control" id="first_name" name="first_name" value="<?php echo e($formData['first_name']); ?>" maxlength="100" autocomplete="given-name" required>
-                        </div>
-                        <div class="col-md-4">
-                            <label for="middle_name" class="form-label">Middle name</label>
-                            <input type="text" class="form-control" id="middle_name" name="middle_name" value="<?php echo e($formData['middle_name']); ?>" maxlength="100" autocomplete="additional-name">
-                        </div>
-                        <div class="col-md-4">
-                            <label for="last_name" class="form-label">Last name</label>
-                            <input type="text" class="form-control" id="last_name" name="last_name" value="<?php echo e($formData['last_name']); ?>" maxlength="100" autocomplete="family-name" required>
-                        </div>
-                        <div class="col-md-6">
-                            <label for="student_no" class="form-label">Student number</label>
-                            <input type="text" class="form-control" id="student_no" name="student_no" value="<?php echo e($formData['student_no']); ?>" maxlength="50">
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">Role</label>
-                            <input type="text" class="form-control" value="Student" disabled>
-                        </div>
-                        <div class="col-md-6">
-                            <label for="email" class="form-label">Email address</label>
-                            <input type="email" class="form-control" id="email" name="email" value="<?php echo e($formData['email']); ?>" maxlength="150" autocomplete="email" required>
-                        </div>
-                        <div class="col-md-6">
-                            <label for="contact" class="form-label">Contact number</label>
-                            <input type="text" class="form-control" id="contact" name="contact" value="<?php echo e($formData['contact']); ?>" maxlength="20" autocomplete="tel">
-                        </div>
-                        <div class="col-md-6">
-                            <label for="username" class="form-label">Username</label>
-                            <input type="text" class="form-control" id="username" name="username" value="<?php echo e($formData['username']); ?>" maxlength="50" autocomplete="username" required>
-                        </div>
-                        <div class="col-md-6"></div>
-                        <div class="col-md-6">
-                            <label for="password" class="form-label">Password</label>
-                            <input type="password" class="form-control" id="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" required>
-                        </div>
-                        <div class="col-md-6">
-                            <label for="confirm_password" class="form-label">Confirm password</label>
-                            <input type="password" class="form-control" id="confirm_password" name="confirm_password" minlength="8" maxlength="128" autocomplete="new-password" required>
-                        </div>
-                        <div class="col-12 mt-4">
+                    <div class="register-form-grid">
+                        <section class="form-section">
+                            <div class="form-section-heading">
+                                <span><i class="bi bi-person-lines-fill"></i></span>
+                                <h3>Personal details</h3>
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-md-4">
+                                    <label for="first_name" class="form-label">First name</label>
+                                    <input type="text" class="form-control" id="first_name" name="first_name" value="<?php echo e($formData['first_name']); ?>" maxlength="100" autocomplete="given-name" required>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="middle_name" class="form-label">Middle name</label>
+                                    <input type="text" class="form-control" id="middle_name" name="middle_name" value="<?php echo e($formData['middle_name']); ?>" maxlength="100" autocomplete="additional-name">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="last_name" class="form-label">Last name</label>
+                                    <input type="text" class="form-control" id="last_name" name="last_name" value="<?php echo e($formData['last_name']); ?>" maxlength="100" autocomplete="family-name" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label for="student_no" class="form-label">Student number</label>
+                                    <input type="text" class="form-control" id="student_no" name="student_no" value="<?php echo e($formData['student_no']); ?>" maxlength="50">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Role</label>
+                                    <input type="text" class="form-control" value="Student" disabled>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="form-section">
+                            <div class="form-section-heading">
+                                <span><i class="bi bi-envelope-at"></i></span>
+                                <h3>Contact</h3>
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-md-6">
+                                    <label for="email" class="form-label">Email address</label>
+                                    <input type="email" class="form-control" id="email" name="email" value="<?php echo e($formData['email']); ?>" maxlength="150" autocomplete="email" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label for="contact" class="form-label">Contact number</label>
+                                    <input type="text" class="form-control" id="contact" name="contact" value="<?php echo e($formData['contact']); ?>" maxlength="20" autocomplete="tel">
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="form-section">
+                            <div class="form-section-heading">
+                                <span><i class="bi bi-lock"></i></span>
+                                <h3>Account security</h3>
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-md-4">
+                                    <label for="username" class="form-label">Username</label>
+                                    <input type="text" class="form-control" id="username" name="username" value="<?php echo e($formData['username']); ?>" maxlength="50" autocomplete="username" required>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="password" class="form-label">Password</label>
+                                    <div class="password-field">
+                                        <input type="password" class="form-control" id="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+                                        <button type="button" class="password-toggle" data-password-toggle="password" aria-label="Show password" aria-pressed="false">
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="confirm_password" class="form-label">Confirm password</label>
+                                    <div class="password-field">
+                                        <input type="password" class="form-control" id="confirm_password" name="confirm_password" minlength="8" maxlength="128" autocomplete="new-password" required>
+                                        <button type="button" class="password-toggle" data-password-toggle="confirm_password" aria-label="Show password" aria-pressed="false">
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <div class="register-actions">
                             <button type="submit" class="btn btn-classaide w-100"><i class="bi bi-person-plus"></i> Submit student registration</button>
                         </div>
                     </div>
                 </form>
 
-                <p class="switch-link">Already registered? <a href="login.php">Login to your account</a></p>
+                <p class="switch-link register-bottom-link">Already registered? <a href="login.php">Login to your account</a></p>
             </div>
         </section>
     </main>
+    <script src="<?php echo e(url_for('js/auth.js')); ?>"></script>
 </body>
 </html>

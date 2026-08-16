@@ -838,7 +838,7 @@
     if (gradingForm) {
         const parentInputs = [...gradingForm.querySelectorAll('[data-grading-weight-input]')];
         const childInputs = [...gradingForm.querySelectorAll('[data-grading-child-input]')];
-        const trackedInputs = [...gradingForm.querySelectorAll('[data-grading-weight-input], [data-grading-child-input], [name="passing_grade"]')];
+        const trackedInputs = [...gradingForm.querySelectorAll('[data-grading-weight-input], [data-grading-child-input], [name="passing_grade"], [name="grade_base"]')];
         const totalOutput = gradingForm.querySelector('[data-grading-total]');
         const statusPanel = gradingForm.querySelector('[data-grading-status]');
         const messageOutput = gradingForm.querySelector('[data-grading-message]');

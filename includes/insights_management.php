@@ -55,7 +55,58 @@ function grading_weight_defaults(): array
         'midterm' => 20.0,
         'finals' => 20.0,
         'passing_grade' => 75.0,
+        'grade_base' => 50.0,
     ];
+}
+
+function normalize_grade_base(float $base): float
+{
+    return max(0.0, min(99.99, $base));
+}
+
+function apply_grade_base_to_pct(?float $pct, float $gradeBase): ?float
+{
+    if ($pct === null) {
+        return null;
+    }
+
+    $clampedPct = max(0.0, min(100.0, $pct));
+    $base = normalize_grade_base($gradeBase);
+
+    return $base + ($clampedPct * (100.0 - $base) / 100.0);
+}
+
+function clamp_pct(float $pct): float
+{
+    return max(0.0, min(100.0, $pct));
+}
+
+function average_or_null(array $values): ?float
+{
+    if (empty($values)) {
+        return null;
+    }
+
+    return array_sum($values) / count($values);
+}
+
+function clamp_fraction(float $value): float
+{
+    return max(0.0, min(1.0, $value));
+}
+
+function remove_grade_base_from_pct(?float $pct, float $gradeBase): ?float
+{
+    if ($pct === null) {
+        return null;
+    }
+
+    $base = normalize_grade_base($gradeBase);
+    if ($pct <= $base) {
+        return 0.0;
+    }
+
+    return max(0.0, min(100.0, (($pct - $base) * 100.0) / (100.0 - $base)));
 }
 
 function attendance_drop_absence_threshold(): int
@@ -83,6 +134,7 @@ function ensure_insights_schema(PDO $pdo): void
             midterm_weight DECIMAL(5,2) NOT NULL DEFAULT 20,
             finals_weight DECIMAL(5,2) NOT NULL DEFAULT 20,
             passing_grade DECIMAL(5,2) NOT NULL DEFAULT 75,
+            grade_base DECIMAL(5,2) NOT NULL DEFAULT 50,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
@@ -93,6 +145,7 @@ function ensure_insights_schema(PDO $pdo): void
     // Migration for databases created before these parent-cap columns existed.
     $pdo->exec('ALTER TABLE class_grading_weights ADD COLUMN IF NOT EXISTS requirements_weight DECIMAL(5,2) NOT NULL DEFAULT 20 AFTER class_id');
     $pdo->exec('ALTER TABLE class_grading_weights ADD COLUMN IF NOT EXISTS major_exams_weight DECIMAL(5,2) NOT NULL DEFAULT 40 AFTER quizzes_weight');
+    $pdo->exec('ALTER TABLE class_grading_weights ADD COLUMN IF NOT EXISTS grade_base DECIMAL(5,2) NOT NULL DEFAULT 50 AFTER passing_grade');
 
     // The grading structure this file manages now includes instructor-defined
     // custom Class Requirement components — ensure that table exists too, rather
@@ -150,7 +203,7 @@ function get_class_grading_weights_row(PDO $pdo, int $classId): array
     $stmt = $pdo->prepare(
         'SELECT requirements_weight, attendance_weight, participation_weight,
                 activities_weight, quizzes_weight, major_exams_weight,
-                midterm_weight, finals_weight, passing_grade
+                midterm_weight, finals_weight, passing_grade, grade_base
          FROM class_grading_weights WHERE class_id = :class_id LIMIT 1'
     );
     $stmt->execute([':class_id' => $classId]);
@@ -170,6 +223,7 @@ function get_class_grading_weights_row(PDO $pdo, int $classId): array
         'midterm' => (float) $row['midterm_weight'],
         'finals' => (float) $row['finals_weight'],
         'passing_grade' => (float) $row['passing_grade'],
+        'grade_base' => normalize_grade_base((float) $row['grade_base']),
     ];
 }
 
@@ -269,6 +323,7 @@ function get_class_grading_structure(PDO $pdo, int $classId): array
         'quizzes' => ['label' => 'Quizzes', 'weight' => $row['quizzes'], 'leaf_key' => 'quizzes'],
         'major_exams' => ['label' => 'Major Exams', 'weight' => $row['major_exams'], 'children' => $childrenOf('major_exams')],
         'passing_grade' => $row['passing_grade'],
+        'grade_base' => $row['grade_base'],
     ];
 }
 
@@ -287,6 +342,7 @@ function get_class_grading_weights(PDO $pdo, int $classId): array
         $weights[$key] = $leaf['weight'];
     }
     $weights['passing_grade'] = $row['passing_grade'];
+    $weights['grade_base'] = $row['grade_base'];
     $weights['total'] = $row['requirements'] + $row['activities'] + $row['quizzes'] + $row['major_exams'];
 
     return $weights;
@@ -361,6 +417,14 @@ function validate_grading_weights(array $source, array $leaves): array
         $clean['passing_grade'] = (float) $pass;
     }
 
+    $base = trim((string) ($source['grade_base'] ?? '50'));
+    if ($base === '' || !is_numeric($base) || (float) $base < 0 || (float) $base >= 100) {
+        $errors['grade_base'] = 'Grade base must be a number from 0 up to below 100.';
+        $clean['grade_base'] = 50.0;
+    } else {
+        $clean['grade_base'] = normalize_grade_base((float) $base);
+    }
+
     return [$clean, $errors];
 }
 
@@ -377,8 +441,8 @@ function save_class_grading_weights(PDO $pdo, int $classId, array $clean): void
     $stmt = $pdo->prepare(
         'INSERT INTO class_grading_weights
             (class_id, requirements_weight, attendance_weight, participation_weight,
-             activities_weight, quizzes_weight, major_exams_weight, midterm_weight, finals_weight, passing_grade)
-         VALUES (:class_id, :requirements, :attendance, :participation, :activities, :quizzes, :major_exams, :midterm, :finals, :passing)
+             activities_weight, quizzes_weight, major_exams_weight, midterm_weight, finals_weight, passing_grade, grade_base)
+         VALUES (:class_id, :requirements, :attendance, :participation, :activities, :quizzes, :major_exams, :midterm, :finals, :passing, :grade_base)
          ON DUPLICATE KEY UPDATE
             requirements_weight = VALUES(requirements_weight),
             attendance_weight = VALUES(attendance_weight),
@@ -388,7 +452,8 @@ function save_class_grading_weights(PDO $pdo, int $classId, array $clean): void
             major_exams_weight = VALUES(major_exams_weight),
             midterm_weight = VALUES(midterm_weight),
             finals_weight = VALUES(finals_weight),
-            passing_grade = VALUES(passing_grade)'
+            passing_grade = VALUES(passing_grade),
+            grade_base = VALUES(grade_base)'
     );
     $stmt->execute([
         ':class_id' => $classId,
@@ -401,6 +466,7 @@ function save_class_grading_weights(PDO $pdo, int $classId, array $clean): void
         ':midterm' => $leaves['midterm'] ?? 20.0,
         ':finals' => $leaves['finals'] ?? 20.0,
         ':passing' => $clean['passing_grade'],
+        ':grade_base' => $clean['grade_base'] ?? 50.0,
     ]);
 
     $updateReq = $pdo->prepare('UPDATE class_requirement_components SET weight = :w WHERE id = :id AND class_id = :c');
@@ -584,6 +650,7 @@ function seed_new_class_grading_config(PDO $pdo, int $newClassId, ?int $sourceCl
         'quizzes' => $sourceRow['quizzes'],
         'major_exams' => $sourceRow['major_exams'],
         'passing_grade' => $sourceRow['passing_grade'],
+        'grade_base' => $sourceRow['grade_base'],
         'leaves' => [
             'attendance' => $sourceRow['attendance'],
             'participation' => $sourceRow['participation'],
@@ -884,6 +951,7 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
     $series = [];   // chronological per-item pct for trend + charts (assessment_type leaves only)
     $missingCount = 0;
     $unexcusedAbsences = 0;
+    $gradeBase = normalize_grade_base((float) ($weights['grade_base'] ?? 50.0));
 
     foreach ($leaves as $key => $leaf) {
         $weight = (float) ($weights[$key] ?? $leaf['weight']);
@@ -909,7 +977,7 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
             $components[$key] = [
                 'pct' => $pct,
                 'has_data' => $pct !== null,
-                'completion' => $totalRegular > 0 ? $takenRegular / $totalRegular : 0.0,
+                'completion' => $totalRegular > 0 ? clamp_fraction($takenRegular / $totalRegular) : 0.0,
                 'weight' => $weight,
                 'label' => $leaf['label'],
             ];
@@ -936,7 +1004,7 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
             $components[$key] = [
                 'pct' => $pct,
                 'has_data' => $pct !== null,
-                'completion' => $totalRegular > 0 ? $sessions / $totalRegular : 0.0,
+                'completion' => $totalRegular > 0 ? clamp_fraction($sessions / $totalRegular) : 0.0,
                 'weight' => $weight,
                 'label' => $leaf['label'],
             ];
@@ -953,7 +1021,7 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
             $max = (float) $item['max_score'];
             $score = $dataset['scores_by_item'][$itemId][$studentId] ?? null;
             if ($score !== null && $max > 0) {
-                $pct = max(0.0, min(100.0, ($score / $max) * 100));
+                $pct = clamp_pct(($score / $max) * 100);
                 $sumPct += $pct;
                 $graded++;
                 $series[] = [
@@ -971,7 +1039,7 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
         $components[$key] = [
             'pct' => $pct,
             'has_data' => $pct !== null,
-            'completion' => $planned > 0 ? min(1.0, $graded / $planned) : 0.0,
+            'completion' => $planned > 0 ? clamp_fraction($graded / $planned) : 0.0,
             'weight' => $weight,
             'label' => $leaf['label'],
         ];
@@ -997,31 +1065,64 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
             $curDen += $c['weight'];
         }
     }
-    $currentGrade = $curDen > 0 ? $curNum / $curDen : null;
-    $baseline = $currentGrade ?? 50.0;   // best estimate for components with no data yet
+    $rawCurrentGrade = $curDen > 0 ? $curNum / $curDen : null;
+    $currentGrade = apply_grade_base_to_pct($rawCurrentGrade, $gradeBase);
+    $rawBaseline = $rawCurrentGrade ?? 50.0;   // best estimate for components with no data yet
+    $baseline = apply_grade_base_to_pct($rawBaseline, $gradeBase);
 
-    // --- Predicted final: each component estimated at its own standing (or baseline) ---
-    $predNum = 0.0;
-    $predDen = 0.0;
+    // --- Trend from the chronological pct series (linear-ish read) ---
+    $seriesPcts = array_column($series, 'pct');
+    [$trend, $slope, $volatility] = insights_trend_and_volatility($seriesPcts);
+
+    // --- Predicted final: completed work is locked; remaining work follows the student's pattern. ---
     $lockedPoints = 0.0;    // grade points already determinable (for goal analysis)
     $remainingWeight = 0.0; // weight still up for grabs
+    $predDen = 0.0;
     foreach ($components as $c) {
         if ($c['weight'] <= 0) {
             continue;
         }
-        $estPct = $c['has_data'] ? $c['pct'] : $baseline;
-        $predNum += $c['weight'] * $estPct;
-        $predDen += $c['weight'];
 
-        $done = $c['completion'];
+        $done = clamp_fraction((float) $c['completion']);
         $componentScore = $c['has_data'] ? $c['pct'] : 0.0;
         $lockedPoints += $c['weight'] * $done * ($componentScore / 100);
         $remainingWeight += $c['weight'] * (1 - $done);
+        $predDen += $c['weight'];
     }
-    $predictedFinal = $predDen > 0 ? max(0.0, min(100.0, $predNum / $predDen)) : null;
 
-    // --- Trend from the chronological pct series (linear-ish read) ---
-    [$trend, $slope, $volatility] = insights_trend_and_volatility(array_column($series, 'pct'));
+    $recentAvg = null;
+    if (!empty($seriesPcts)) {
+        $recentAvg = average_or_null(array_slice($seriesPcts, -min(5, count($seriesPcts))));
+    }
+
+    $componentAvg = average_or_null(array_values(array_filter(array_map(
+        static fn (array $c): ?float => !empty($c['has_data']) ? (float) $c['pct'] : null,
+        $components
+    ), static fn ($v): bool => $v !== null)));
+    $baseProjection = $rawCurrentGrade ?? ($componentAvg ?? $rawBaseline);
+    $recentProjection = $recentAvg ?? $baseProjection;
+    $futureSteps = max(1.0, min(6.0, $remainingWeight / max(1.0, $predDen) * 10.0));
+    $trendProjection = clamp_pct($baseProjection + max(-10.0, min(10.0, $slope * $futureSteps)));
+
+    $attendanceAdjustment = $attPct !== null ? max(-4.0, min(3.0, ($attPct - 85.0) * 0.08)) : 0.0;
+    $participationAdjustment = $partPct !== null ? max(-3.0, min(2.0, ($partPct - 75.0) * 0.04)) : 0.0;
+    $missingPenalty = $missingCount > 0 ? min(12.0, $missingCount * 3.0) : 0.0;
+
+    $futureEstimate = clamp_pct(
+        ($baseProjection * 0.50)
+        + ($recentProjection * 0.30)
+        + ($trendProjection * 0.20)
+        + $attendanceAdjustment
+        + $participationAdjustment
+        - $missingPenalty
+    );
+
+    $rawPredictedFinal = null;
+    if ($predDen > 0) {
+        $projectedPoints = $lockedPoints + ($remainingWeight * ($futureEstimate / 100));
+        $rawPredictedFinal = clamp_pct(($projectedPoints / $predDen) * 100);
+    }
+    $predictedFinal = apply_grade_base_to_pct($rawPredictedFinal, $gradeBase);
 
     // --- Confidence: how much of the weighted term is actually locked in ---
     $confWeight = 0.0;
@@ -1032,7 +1133,7 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
             $confDone += $c['weight'] * $c['completion'];
         }
     }
-    $confidence = $confWeight > 0 ? ($confDone / $confWeight) * 100 : 0.0;
+    $confidence = $confWeight > 0 ? clamp_pct(($confDone / $confWeight) * 100) : 0.0;
 
     // --- Risk: blended, higher = more at risk (0-100) ---
     $passing = (float) $weights['passing_grade'];
@@ -1069,7 +1170,13 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
         'components' => $components,
         'current_grade' => $currentGrade,
         'predicted_final' => $predictedFinal,
+        'raw_current_grade' => $rawCurrentGrade,
+        'raw_predicted_final' => $rawPredictedFinal,
         'baseline' => $baseline,
+        'raw_baseline' => $rawBaseline,
+        'future_estimate' => $futureEstimate,
+        'raw_future_estimate' => $futureEstimate,
+        'recent_average' => $recentAvg,
         'trend' => $trend,
         'trend_slope' => $slope,
         'volatility' => $volatility,
@@ -1085,6 +1192,7 @@ function compute_student_bundle(array $student, array $dataset, array $weights, 
         'locked_points' => $lockedPoints,
         'remaining_weight' => $remainingWeight,
         'passing_grade' => $passing,
+        'grade_base' => $gradeBase,
         'series' => $series,
         'at_risk' => $riskLevel === 'high' || ($predictedFinal !== null && $predictedFinal < $passing),
     ];
@@ -1144,17 +1252,21 @@ function insights_trend_and_volatility(array $pcts): array
  */
 function compute_goal_analysis(array $bundle, float $goal): array
 {
+    $gradeBase = normalize_grade_base((float) ($bundle['grade_base'] ?? 50.0));
+    $rawGoal = remove_grade_base_from_pct($goal, $gradeBase) ?? $goal;
     $locked = $bundle['locked_points'];
     $remaining = $bundle['remaining_weight'];
-    $maxAchievable = min(100.0, $locked + $remaining);
+    $maxAchievableRaw = min(100.0, $locked + $remaining);
+    $currentLocked = apply_grade_base_to_pct($locked, $gradeBase) ?? $locked;
+    $maxAchievable = apply_grade_base_to_pct($maxAchievableRaw, $gradeBase) ?? $maxAchievableRaw;
 
     $requiredAvg = null;
     $status = 'on_track';
     if ($remaining <= 0.001) {
         // Nothing left to grade — the grade is effectively fixed.
-        $status = $locked >= $goal ? 'secured' : 'locked_short';
+        $status = $locked >= $rawGoal ? 'secured' : 'locked_short';
     } else {
-        $requiredAvg = (($goal - $locked) / $remaining) * 100;
+        $requiredAvg = (($rawGoal - $locked) / $remaining) * 100;
         if ($requiredAvg <= 0) {
             $status = 'secured';       // goal already guaranteed
         } elseif ($requiredAvg > 100) {
@@ -1176,8 +1288,11 @@ function compute_goal_analysis(array $bundle, float $goal): array
 
     return [
         'goal' => $goal,
-        'current_locked' => $locked,
+        'raw_goal' => $rawGoal,
+        'current_locked' => $currentLocked,
+        'raw_current_locked' => $locked,
         'max_achievable' => $maxAchievable,
+        'raw_max_achievable' => $maxAchievableRaw,
         'remaining_weight' => $remaining,
         'required_avg' => $requiredAvg,
         'status' => $status,

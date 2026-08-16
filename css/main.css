@@ -1,19 +1,19 @@
 :root {
-    --blue-950: #2a2522;
-    --blue-900: #b85f40;
-    --blue-800: #9f442f;
-    --indigo-600: #c86645;
-    --emerald-500: #d17a57;
-    --emerald-100: #f1d8c9;
-    --amber-500: #c0844e;
-    --amber-100: #f3e2c9;
-    --slate-700: #5a4c43;
-    --slate-500: #85786d;
-    --slate-100: #f3e8dc;
-    --paper: #fffbf5;
-    --line: #d8c8b8;
+    --blue-950: #0f172a;
+    --blue-900: #172554;
+    --blue-800: #1e3a8a;
+    --indigo-600: #4f46e5;
+    --emerald-500: #10b981;
+    --emerald-100: #d1fae5;
+    --amber-500: #f59e0b;
+    --amber-100: #fef3c7;
+    --slate-700: #334155;
+    --slate-500: #64748b;
+    --slate-100: #f1f5f9;
+    --paper: #ffffff;
+    --line: #dbe3ef;
     --radius: 8px;
-    --shadow: 0 18px 50px rgba(42, 37, 34, 0.12);
+    --shadow: 0 18px 50px rgba(15, 23, 42, 0.12);
 }
 
 * {
@@ -60,8 +60,8 @@ button:focus-visible,
 }
 
 .nav-classaide {
-    background: rgba(184, 95, 64, 0.96);
-    box-shadow: 0 1px 18px rgba(127, 53, 40, 0.18);
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 1px 18px rgba(15, 23, 42, 0.08);
 }
 
 .navbar-brand,
@@ -69,7 +69,7 @@ button:focus-visible,
     display: inline-flex;
     align-items: center;
     gap: 0.6rem;
-    color: #fffbf5;
+    color: var(--blue-900);
     font-weight: 800;
 }
 
@@ -80,26 +80,26 @@ button:focus-visible,
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: #fffbf5;
+    color: #fff;
     background: linear-gradient(135deg, var(--blue-800), var(--indigo-600));
 }
 
 .nav-link {
-    color: rgba(255, 251, 245, 0.84);
+    color: var(--slate-700);
     font-weight: 600;
 }
 
 .nav-link:hover,
 .nav-link.active {
-    color: #fffbf5;
+    color: var(--indigo-600);
 }
 
 .nav-classaide .navbar-toggler {
-    border-color: rgba(255, 251, 245, 0.42);
+    border-color: rgba(15, 23, 42, 0.18);
 }
 
 .nav-classaide .navbar-toggler-icon {
-    filter: invert(1) brightness(1.8);
+    filter: none;
 }
 
 .btn {
@@ -112,35 +112,34 @@ button:focus-visible,
 }
 
 .btn-login {
-    color: #fffbf5;
+    color: #fff;
     background: var(--blue-900);
     border: 1px solid var(--blue-900);
 }
 
 .btn-login:hover {
-    color: #fffbf5;
+    color: #fff;
     background: var(--indigo-600);
     border-color: var(--indigo-600);
 }
 
 .btn-register {
-    color: #fffbf5;
-    border: 1px solid rgba(255, 251, 245, 0.45);
-    background: rgba(255, 251, 245, 0.12);
+    color: var(--blue-900);
+    border: 1px solid var(--line);
+    background: #fff;
 }
 
 .btn-register:hover {
     color: var(--blue-900);
-    background: #fffbf5;
+    background: var(--slate-100);
 }
 
 .hero-section {
     min-height: 84vh;
     display: flex;
     align-items: center;
-    color: #fffbf5;
-    background-image:
-        linear-gradient(90deg, rgba(127, 53, 40, 0.94), rgba(184, 95, 64, 0.78), rgba(200, 102, 69, 0.5)),
+    color: #fff;
+    background-image: linear-gradient(90deg, rgba(15, 23, 42, 0.92), rgba(30, 58, 138, 0.72), rgba(79, 70, 229, 0.42)),
         url("../assets/img/hero-learning-analytics.png");
     background-size: cover;
     background-position: center;
@@ -163,13 +162,13 @@ button:focus-visible,
 }
 
 .eyebrow.light {
-    color: #f1d8c9;
+    color: #9ff2d2;
 }
 
 .hero-section h1 {
     margin: 1rem 0 0.7rem;
     max-width: 820px;
-    color: #fffbf5;
+    color: #fff;
     font-size: clamp(3rem, 9vw, 6.2rem);
     line-height: 0.95;
     font-weight: 800;
@@ -177,7 +176,7 @@ button:focus-visible,
 
 .hero-copy {
     max-width: 670px;
-    color: rgba(255, 251, 245, 0.86);
+    color: rgba(255, 255, 255, 0.86);
     font-size: clamp(1rem, 2vw, 1.25rem);
 }
 
@@ -189,35 +188,35 @@ button:focus-visible,
 }
 
 .btn-hero-primary {
-    color: #fffbf5;
+    color: #fff;
     background: var(--emerald-500);
     border: 1px solid var(--emerald-500);
     padding: 0.85rem 1.2rem;
 }
 
 .btn-hero-primary:hover {
-    color: #fffbf5;
-    background: #9f442f;
-    border-color: #9f442f;
+    color: #fff;
+    background: #059669;
+    border-color: #059669;
 }
 
 .btn-hero-secondary {
-    color: #fffbf5;
-    border: 1px solid rgba(255, 251, 245, 0.36);
-    background: rgba(255, 251, 245, 0.1);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.36);
+    background: rgba(255, 255, 255, 0.1);
     padding: 0.85rem 1.2rem;
     backdrop-filter: blur(10px);
 }
 
 .btn-hero-secondary:hover {
-    color: #fffbf5;
-    background: rgba(255, 251, 245, 0.18);
+    color: #fff;
+    background: rgba(255, 255, 255, 0.18);
 }
 
 .btn-hero-secondary.dark {
     color: var(--blue-950);
     border-color: var(--line);
-    background: #fffbf5;
+    background: #fff;
 }
 
 .hero-metrics {
@@ -227,9 +226,9 @@ button:focus-visible,
     max-width: 760px;
     margin-top: 3rem;
     overflow: hidden;
-    border: 1px solid rgba(255, 251, 245, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.22);
     border-radius: var(--radius);
-    background: rgba(255, 251, 245, 0.08);
+    background: rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(12px);
 }
 
@@ -243,7 +242,7 @@ button:focus-visible,
 }
 
 .hero-metrics span {
-    color: rgba(255, 251, 245, 0.72);
+    color: rgba(255, 255, 255, 0.72);
     font-size: 0.88rem;
 }
 
@@ -282,7 +281,7 @@ button:focus-visible,
     border-radius: var(--radius);
     padding: 1.35rem;
     background: var(--paper);
-    box-shadow: 0 1px 1px rgba(42, 37, 34, 0.04);
+    box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
 }
 
 .feature-icon,
@@ -293,23 +292,23 @@ button:focus-visible,
     align-items: center;
     justify-content: center;
     border-radius: var(--radius);
-    background: rgba(200, 102, 69, 0.12);
+    background: rgba(79, 70, 229, 0.12);
     color: var(--indigo-600);
     font-size: 1.25rem;
 }
 
 .feature-card.tone-emerald .feature-icon {
     background: var(--emerald-100);
-    color: #8a3f2d;
+    color: #047857;
 }
 
 .feature-card.tone-amber .feature-icon {
     background: var(--amber-100);
-    color: #9a5d35;
+    color: #b45309;
 }
 
 .feature-card.tone-indigo .feature-icon {
-    background: #f0d4c5;
+    background: #e0e7ff;
     color: var(--indigo-600);
 }
 
@@ -333,12 +332,12 @@ button:focus-visible,
 }
 
 .bg-ink {
-    background: linear-gradient(135deg, #8f3f2f, #b85f40);
-    color: #fffbf5;
+    background: var(--blue-950);
+    color: #fff;
 }
 
 .bg-ink p {
-    color: rgba(255, 251, 245, 0.78);
+    color: #cbd5e1;
 }
 
 .insight-list {
@@ -351,9 +350,9 @@ button:focus-visible,
     align-items: center;
     gap: 0.85rem;
     padding: 1rem;
-    border: 1px solid rgba(255, 251, 245, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: var(--radius);
-    background: rgba(255, 251, 245, 0.06);
+    background: rgba(255, 255, 255, 0.06);
 }
 
 .insight-list i {
@@ -372,8 +371,8 @@ button:focus-visible,
 
 .stats-band div {
     padding: 1.35rem;
-    background: #fffbf5;
-    border-right: 1px solid var(--line);
+    background: #fff;
+    border-right: 0;
 }
 
 .stats-band div:last-child {
@@ -393,18 +392,18 @@ button:focus-visible,
 .cta-section {
     padding: 5rem 0;
     text-align: center;
-    color: #fffbf5;
+    color: #fff;
     background: linear-gradient(135deg, var(--blue-900), var(--indigo-600));
 }
 
 .cta-section p {
-    color: rgba(255, 251, 245, 0.78);
+    color: rgba(255, 255, 255, 0.78);
 }
 
 .site-footer {
     padding: 4rem 0 1.5rem;
-    color: #f0c4b0;
-    background: linear-gradient(180deg, #8f3f2f, #7f3528);
+    color: #cbd5e1;
+    background: #09111f;
 }
 
 .site-footer p {
@@ -413,7 +412,7 @@ button:focus-visible,
 }
 
 .site-footer h3 {
-    color: #fffbf5;
+    color: #fff;
     font-size: 0.95rem;
     font-weight: 800;
 }
@@ -422,18 +421,18 @@ button:focus-visible,
 .site-footer span {
     display: block;
     margin: 0.35rem 0;
-    color: #f0c4b0;
+    color: #cbd5e1;
 }
 
 .site-footer a:hover {
-    color: #fffbf5;
+    color: #fff;
 }
 
 .footer-bottom {
     margin-top: 2rem;
     padding-top: 1.2rem;
-    border-top: 1px solid rgba(255, 251, 245, 0.12);
-    color: #e5b49e;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    color: #94a3b8;
     font-size: 0.9rem;
 }
 

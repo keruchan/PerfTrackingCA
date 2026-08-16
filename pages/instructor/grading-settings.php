@@ -135,6 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['grading_action'] ?? '') ==
         $displayWeights[$key] = (string) ($_POST[$key . '_weight'] ?? '');
     }
     $displayWeights['passing_grade'] = (string) ($_POST['passing_grade'] ?? '');
+    $displayWeights['grade_base'] = (string) ($_POST['grade_base'] ?? '');
 } elseif ($sourceClassId !== null) {
     $row = get_class_grading_weights_row($pdo, $sourceClassId);
     $displayWeights = [
@@ -143,6 +144,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['grading_action'] ?? '') ==
         'quizzes' => format_score($row['quizzes']),
         'major_exams' => format_score($row['major_exams']),
         'passing_grade' => format_score($row['passing_grade']),
+        'grade_base' => format_score($row['grade_base']),
     ];
     foreach ($leaves as $key => $leaf) {
         $displayWeights[$key] = format_score($leaf['weight']);
@@ -366,18 +368,34 @@ render_dashboard_page([
                             </div>
                         </div>
 
-                        <div class="field field-passing">
-                            <label class="form-label" for="passing_grade">Passing grade</label>
-                            <div class="input-group">
-                                <input type="number" class="form-control<?php echo isset($fieldErrors['passing_grade']) ? ' is-invalid' : ''; ?>"
-                                       id="passing_grade" name="passing_grade"
-                                       value="<?php echo e($displayWeights['passing_grade'] ?? ''); ?>" min="1" max="100" step="0.5" inputmode="decimal">
-                                <span class="input-group-text">%</span>
+                        <div class="grading-grade-options">
+                            <div class="field">
+                                <label class="form-label" for="passing_grade">Passing grade</label>
+                                <div class="input-group">
+                                    <input type="number" class="form-control<?php echo isset($fieldErrors['passing_grade']) ? ' is-invalid' : ''; ?>"
+                                           id="passing_grade" name="passing_grade"
+                                           value="<?php echo e($displayWeights['passing_grade'] ?? ''); ?>" min="1" max="100" step="0.5" inputmode="decimal">
+                                    <span class="input-group-text">%</span>
+                                </div>
+                                <?php if (isset($fieldErrors['passing_grade'])): ?>
+                                    <p class="field-error d-block"><?php echo e($fieldErrors['passing_grade']); ?></p>
+                                <?php endif; ?>
+                                <small class="text-muted">Used as the fail/pass threshold for predictions and at-risk flags.</small>
                             </div>
-                            <?php if (isset($fieldErrors['passing_grade'])): ?>
-                                <p class="field-error d-block"><?php echo e($fieldErrors['passing_grade']); ?></p>
-                            <?php endif; ?>
-                            <small class="text-muted">Used as the fail/pass threshold for predictions and at-risk flags.</small>
+
+                            <div class="field">
+                                <label class="form-label" for="grade_base">Grade base</label>
+                                <div class="input-group">
+                                    <input type="number" class="form-control<?php echo isset($fieldErrors['grade_base']) ? ' is-invalid' : ''; ?>"
+                                           id="grade_base" name="grade_base"
+                                           value="<?php echo e($displayWeights['grade_base'] ?? '50'); ?>" min="0" max="99.99" step="0.5" inputmode="decimal">
+                                    <span class="input-group-text">%</span>
+                                </div>
+                                <?php if (isset($fieldErrors['grade_base'])): ?>
+                                    <p class="field-error d-block"><?php echo e($fieldErrors['grade_base']); ?></p>
+                                <?php endif; ?>
+                                <small class="text-muted">Converts the final raw percentage using base + raw% x (100 - base). A final raw grade of 50 at base 50 becomes 75.</small>
+                            </div>
                         </div>
 
                         <div class="grading-settings-actions">

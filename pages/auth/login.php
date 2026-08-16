@@ -158,7 +158,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     <div class="mb-4">
                         <label for="password" class="form-label">Password</label>
-                        <input type="password" class="form-control" id="password" name="password" autocomplete="current-password" required>
+                        <div class="password-field">
+                            <input type="password" class="form-control" id="password" name="password" autocomplete="current-password" required>
+                            <button type="button" class="password-toggle" data-password-toggle="password" aria-label="Show password" aria-pressed="false">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
                     </div>
 
                     <button type="submit" class="btn btn-classaide w-100"><i class="bi bi-box-arrow-in-right"></i> Login</button>
@@ -168,5 +173,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
         </section>
     </main>
+    <script src="<?php echo e(url_for('js/auth.js')); ?>"></script>
 </body>
 </html>
